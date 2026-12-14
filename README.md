@@ -2,11 +2,13 @@
 
 独立插件通过 GEA Host 管理当前账号的记忆。安装后正常激活，生成开关只由服务端当前完整身份保存，首次关闭。关闭生成后已有记忆仍参与召回，插件整体停用走 Core 插件管理。凭据、Hindsight 地址和服务器模型配置由 GEA/公司网关持有。
 
-pre-step 仅接纳本次新领取且 source.kind=user 的文字，不回扫 history、replay 或 seed。按已验证开关与版本准入后，在对应 turn/end 后串行后台提取稳定工作背景、表达偏好与工作习惯，不等待提取完成即可继续聊天。助手、工具、插件注入、附件内容、引用、假设、凭据和临时任务不进入保存。没有候选不产生条目。来源 ID 和时间取自已提交的新消息事件。
+pre-step 仅接纳本次新领取且 source.kind=user 的文字，不回扫 history、replay 或 seed。按已验证开关与版本准入后，在对应 turn/end 后串行后台提取稳定工作背景、表达偏好与工作习惯，不等待提取完成即可继续聊天。助手、工具、插件注入、附件内容、引用、假设、凭据和临时任务不进入保存。没有候选不产生条目。来源 ID 和时间取自已提交的新消息事件。请求失败先查询原操作回执；仅在确认未登记、失败可重试且身份、开关、版本和来源仍有效时，以同一操作 ID 受控重试。不持久保存待重放的原始输入。
 
-召回通过 Host 当前身份请求。明确询问个人身份、表达偏好或工作习惯时，保留原话查询并补充一次主题查询，结果去重后共用原有正文预算。命中时向模型追加一条带 plugin:gea-personal-memory 与 scope 的背景消息，包含来源和更新时间。未命中、服务暂不可用和未执行使用独立的本轮状态消息，不代表账号没有记忆，也不把未读取个人内容的会话绑定为已使用记忆。取消、身份切换或召回期间记忆版本变化后旧内容不追加；权限拒绝保持失败。新生成、手工维护与删除屏障的协议单一来源是同组 GEA 的 docs/memory/protocol.md 和 src/shared/memory-contract.ts。正文只存 Hindsight；本插件不保存输入副本。
+召回通过 Host 当前身份请求。支持协议 2 的网关负责主题查询；旧网关仍由插件在明确询问个人身份、表达偏好或工作习惯时补查主题，结果去重后共用正文预算。问候、算式、翻译和无明确指代的孤立追问跳过召回；涉及上次或之前的短追问，仅在当前同身份会话有明确用户主题时补充检索上下文。长消息保持原始输入，仅从适合检索的问题与限制中选择查询内容。
 
-源码测试使用固定 Core 的真实消息构造器，tests/agent-http.integration.mjs 还装载真实 AgentLoop、Session、插件事件、Host传输和本地公司网关，外部GEA、模型及Hindsight为HTTP合成替身。测试使用同组 ../dsh-gea-plugin 和 ../../official-latest-standard，可通过 DSH_CORE_PATH 指定本票固定Core。npm run test:integration 运行该组合验收，npm test 运行独立插件测试。该组合实际使用 Host 的持久会话账本，但不证明真实账号、服务器部署、Native 或正式发行。
+命中时向模型追加一条带 plugin:gea-personal-memory 与 scope 的背景消息，包含来源和更新时间，每轮最多五条。未命中、服务暂不可用、部分结果和未执行分别记录本轮状态，不代表账号没有记忆，也不把未读取个人内容的会话绑定为已使用记忆。取消、身份切换或召回期间记忆版本变化后旧内容不追加；权限拒绝保持失败。新生成、手工维护与删除屏障的协议单一来源是同组 GEA 的 docs/memory/protocol.md 和 src/shared/memory-contract.ts。正文只存 Hindsight；本插件不保存输入副本。
+
+源码测试使用固定 Core 的真实消息构造器，tests/agent-http.integration.mjs 还装载真实 AgentLoop、Session、插件事件、Host 传输和本地公司网关，外部 GEA、模型及 Hindsight 为 HTTP 合成替身。该测试在同一会话核对协议 2 的活动记录、实际写入和本轮注入，不将历史注入计为本轮召回。测试使用同组 ../dsh-gea-plugin 和 ../../official-latest-standard，可通过 DSH_CORE_PATH 指定本票固定 Core。npm run test:integration 运行该组合验收，npm test 运行独立插件测试。该组合实际使用 Host 的持久会话账本，但不证明真实账号、服务器部署、Native 或正式发行。
 
 ## 当前账号设置页
 
@@ -15,6 +17,8 @@ pre-step 仅接纳本次新领取且 source.kind=user 的文字，不回扫 hist
 `build:client` 编译公开 `./client` 入口，DSH 通过包元数据加载，并注册现有 `settings.section` 的“记忆与进化”。CI 先构建 client，再由 `check:package` 核对 dry-run 包包含所有声明的 exports；缺少 client 产物会失败。设置 shell、焦点锁定、Escape 与滚动归 Core。页面通过 `/api/gea-proof/memory/*` 调用 GEA Host，不持有登录凭据或 Hindsight key。开关按服务端当前身份保存，首次关闭；网络结果未知时查询原 operationId，阻止重复提交。设置列表支持搜索和三个分类。
 
 协议的单一来源是同组 GEA 的 `docs/memory/protocol.md` 与 `src/shared/memory-contract.ts`。自动提取与召回走 Host-only 能力。编辑支持分类和内容、版本冲突重新加载、失败保留草稿，以及未知操作查询与同 ID 重试。来源由 Host 核持久会话归属与原消息存在性，再由 Core 打开会话；当前账号不可访问时只显示来源不可用。删除单条需二次确认，清空全部分类需输入“清空”，两者保持生成开关和聊天记录。清理结果未知时继续查询原操作；服务端完成后清除当前存活的文档、派生内容、含正文的异步任务和内容性元数据。备份与 WAL 不承诺即时擦除，恢复时须重放删除元数据。
+
+支持活动上报的 Host 会在设置页折叠显示当前身份最近十轮的召回与生成结果，可手动刷新。记录只在本机内存中保留时间、状态和计数，身份切换后清空，不包含正文、会话 ID 或操作 ID。已提供给模型不代表模型已采用；旧回执的“已处理”也不承诺新增保存。旧 Host 无活动上报能力或列表未返回活动字段时，原有设置功能继续可用。生成失败时提示重新表达，不自动重放历史。
 
 浏览器验收使用固定 Core 的真实 SlotRegistry、SettingsRoot 与公共 primitive。设置 `DSH_CORE_PATH` 和 `MEMORY_UI_OUTPUT` 后执行 `node tests/build-ui-fixture.mjs`，再以相同输出目录执行 `node tests/serve-ui-fixture.mjs`。后者使用同组 GEA Host 传输和 Python 网关，GEA/Hindsight 为本地合成 HTTP 替身；它不代表真实账号、Native 装载或服务器部署通过。
 
