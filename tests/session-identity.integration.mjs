@@ -11,16 +11,17 @@ import { mountMemorySessionGuard } from "../../dsh-gea-plugin/src/host/memory-se
 test("real Core conversations remain unbound on empty OFF recall and stop after actual memory use", async (t) => {
   const f = await fixture(t);
   let recalled = [];
+  const queries = [];
   f.business.memory.state = async () => ({
     scope: f.business.memoryScope(),
     generationEnabled: false,
     revision: 0,
     bankGeneration: 0,
   });
-  f.business.memory.recall = async () => ({
-    scope: f.business.memoryScope(),
-    memories: recalled,
-  });
+  f.business.memory.recall = async (query) => {
+    queries.push(query);
+    return { scope: f.business.memoryScope(), memories: recalled };
+  };
   const service = f.service();
   f.ctx.provide("geaMemory", service);
   mountMemorySessionGuard(f.ctx, f.business, service);
@@ -39,10 +40,11 @@ test("real Core conversations remain unbound on empty OFF recall and stop after 
   f.ctx.llm.registerAdapter(["direct"], adapter);
   const agent = await f.create("empty-then-used");
   const send = async () => {
-    agent.followup(message());
+    agent.followup(message("user", "请根据我的表达偏好回答"));
     await agent.whenIdle();
   };
   await send();
+  assert.ok(queries.length > 0);
   assert.equal(await f.ledger.scope(agent.id, new AbortController().signal), undefined);
   f.swap(bob);
   await send();
@@ -93,7 +95,7 @@ test(
     }
     f.ctx.llm.registerAdapter(["direct"], new Adapter());
     const agent = await f.create("recall-waiting");
-    agent.followup(message());
+    agent.followup(message("user", "请根据我的表达偏好回答"));
     await ready;
     f.swap(bob);
     await agent.whenIdle();
