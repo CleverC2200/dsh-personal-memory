@@ -7,6 +7,7 @@ export { pluginPackageVersion } from "./package-version.mjs";
 export const name = "gea-personal-memory";
 export const inject = ["geaMemory"];
 export const Config = z.object({});
+const recallAnswerGuidance = "Answer each question separately with relevant evidence; state insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Retrieval status does not prove full coverage or that the user never provided missing facts; do not claim the model adopted the supplied context.";
 
 export function apply(ctx) {
   const admissions = new Map();
@@ -140,7 +141,7 @@ export function apply(ctx) {
             ...decision.messages,
             pluginMessage(
               wrapContext(
-                `Personal memory recall status: matched.${partial ? " Results are partial; not all relevant facts could be provided. The memory settings contain the current saved entries." : ""}\nWhen asked about the source, describe the saved personal memory and its date in plain language. Avoid internal IDs unless specifically requested.\n\n${merged.body}`,
+                `Personal memory recall status: ${partial ? "partial" : "matched"}.${partial ? " Some facts may be missing or restricted. Check saved entries in memory settings." : ""}\n${recallAnswerGuidance}\nWhen asked, cite saved personal memory and its date in plain language. Omit internal IDs unless requested.\n\n${merged.body}`,
               ),
               { scope: state.scope },
             ),
@@ -333,7 +334,7 @@ function withRecallStatus(decision, status) {
     messages: [
       ...decision.messages,
       pluginMessage(
-        `<gea-memory-recall-status>\nPersonal memory recall status: ${status}. ${description}\nThis is the current turn's retrieval status, not a stored personal fact.\n</gea-memory-recall-status>`,
+        `<gea-memory-recall-status>\nPersonal memory recall status: ${status}. ${description}\n${recallAnswerGuidance}\nThis is the current turn's retrieval status, not a stored personal fact.\n</gea-memory-recall-status>`,
         { kind: "plugin:gea-personal-memory-status" },
       ),
     ],

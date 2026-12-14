@@ -15,6 +15,7 @@ test("recent results stay collapsed, refresh safely, distinguish outcomes, and r
     let activity = [
       { recall: { status: "matched", injectedCount: 1, candidateCount: 5 }, generation: "created" },
       { recall: { status: "partial", injectedCount: 2 }, generation: "partial" },
+      { recall: { status: "partial", injectedCount: 0 } },
       { recall: { status: "empty", injectedCount: 0 }, generation: "no_candidate" },
       { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
       { recall: { status: "unavailable", injectedCount: 0 }, generation: "failed" },
@@ -36,11 +37,12 @@ test("recent results stay collapsed, refresh safely, distinguish outcomes, and r
     assert.equal(await details.getAttribute("open"), null);
     assert.equal(await details.getByText("已新增记忆。", { exact: false }).isVisible(), false);
     await details.locator("summary").click();
-    await details.getByText("查询：召回 5 条，提供给模型 1 条。", { exact: true }).waitFor();
-    await details.getByText("查询：部分查询完成，提供给模型 2 条。", { exact: true }).waitFor();
-    await details.getByText("查询：本轮未找到相关记忆。", { exact: true }).waitFor();
-    await details.getByText("查询：本轮无需查询。", { exact: true }).waitFor();
-    await details.getByText("查询：查询服务暂不可用。", { exact: true }).waitFor();
+    await details.getByText("查询：已找到相关记忆，召回 5 条，提供给模型 1 条。", { exact: true }).waitFor();
+    await details.getByText("查询：本轮查询部分完成或受限，提供给模型 2 条。", { exact: true }).waitFor();
+    await details.getByText("查询：本轮查询部分完成或受限，提供给模型 0 条。", { exact: true }).waitFor();
+    await details.getByText("查询：本轮已查询，未找到相关记忆。", { exact: true }).waitFor();
+    await details.getByText("查询：本轮未查询个人记忆。", { exact: true }).waitFor();
+    await details.getByText("查询：本轮查询未能完成。", { exact: true }).waitFor();
     await details.getByText("写入：保存失败。请重新表达需要记住的信息。", { exact: true }).waitFor();
     await details.getByText("写入：已处理，旧版回执未说明是否新增或更新。", { exact: true }).waitFor();
     await details.getByText("写入：保存结果待确认，目前无法确认是否已保存。", { exact: true }).waitFor();
