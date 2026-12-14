@@ -10,7 +10,7 @@ export function pluginMessage(content, source) {
 export function originalInputs(messages) {
   return userTextInputs(messages).filter(({ message }) =>
     message.content.every((part) => part.type === "text"),
-  );
+  ).filter(({ text }) => [...text].length <= 8000);
 }
 
 function userTextInputs(messages) {
@@ -29,7 +29,7 @@ function userTextInputs(messages) {
         .join("\n")
         .trim(),
     }))
-    .filter(({ text }) => text && [...text].length <= 8000);
+    .filter(({ text }) => text);
 }
 
 export function promptText(messages) {
