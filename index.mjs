@@ -61,8 +61,8 @@ export function apply(ctx) {
       const rawQuery = promptText(messages);
       for (const message of userMessages) {
         const text = originals.find((input) => input.message.id === message.id)?.text;
-        round.contexts.set(message.id, text && [...text].length <= 2000 && !hasSensitiveText(text)
-          ? isFollowup(text) ? false : text : null);
+        round.contexts.set(message.id, text && [...text].length <= 2000
+          ? isFollowup(text) ? false : retrievalQuery(text) ? text : null : null);
       }
       if (!rawQuery) {
         return status("skipped");
@@ -115,7 +115,8 @@ export function apply(ctx) {
             .map((result) => result.value.memories),
         );
         const partial = failed || merged.partial || results.some((result) => result.status === "fulfilled" && result.value.partial);
-        if (!merged.body) return status(failed ? "unavailable" : partial ? "partial" : "empty");
+        const skipped = state.protocolVersion === 2 && results.every((result) => result.status === "fulfilled" && result.value.skipped === true);
+        if (!merged.body) return status(failed ? "unavailable" : partial ? "partial" : skipped ? "skipped" : "empty");
         const current = await untilAborted(() => ctx.geaMemory.state(requestSignal), requestSignal);
         if (!active()) return decision;
         if (current.revision !== state.revision || current.bankGeneration !== state.bankGeneration)
@@ -161,7 +162,7 @@ export function apply(ctx) {
         if (!round.contexts.has(event.data.id)) continue;
         const text = round.contexts.get(event.data.id);
         if (text !== false) {
-          if (text && /(?:我|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(text)) {
+          if (text && /(?:我(?!们)|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(unquotedRequest(text))) {
             contexts.delete(session.id);
             contexts.set(session.id, { identity: round.identity, text });
             if (contexts.size > 100) contexts.delete(contexts.keys().next().value);
@@ -224,8 +225,12 @@ export function apply(ctx) {
   });
 }
 
+function unquotedRequest(query) {
+  return query.replace(/“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|"[^"]*"|`[^`]*`|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])/gu, " ");
+}
+
 function recallQueries(query) {
-  const intent = query.replace(/“[^”]*”|「[^」]*」|『[^』]*』|《[^》]*》|"[^"]*"/gu, " ");
+  const intent = unquotedRequest(query);
   const topics = [];
   if (
     /(?:我是谁|我叫(?:什么|啥)|我的(?:姓名|名字|身份|职责|工作背景)|你(?:还)?记得我(?:吗|么|嘛)?(?=[？?！!。，,；;]|\s*$)|who am i\b|what(?:'s| is) my (?:name|identity|role)\b)/iu.test(
@@ -261,17 +266,21 @@ function isFollowup(query) {
 function retrievalQuery(query, context) {
   if (hasSensitiveText(query)) return undefined;
   if (/^(?:你好|您好|早上好|晚上好|谢谢|hi|hello|thanks)[！!。.?？\s]*$/iu.test(query) ||
-    /^[\d\s+\-*/×÷=().%？?]+$/u.test(query) ||
-    /^(?:请)?(?:帮我)?(?:把|将).+(?:翻译成|译成)|^(?:请)?翻译(?:以下|这|成|为|[:：])|^translate\b/iu.test(query))
+    /^[\d\s+\-*/×÷=().%？?]+$/u.test(query))
     return undefined;
+  if (/^(?:请)?(?:帮我)?(?:把|将).+(?:翻译成|译成)|^(?:请)?翻译(?:以下|这|成|为|[:：])|^translate\b/iu.test(query)) {
+    const request = unquotedRequest(query);
+    if (!/(?:我|本人)(?:的|之前|上次|以前|先前|已保存|原来).*(?:要求|规则|偏好|习惯)|\bmy\s+(?:previous\w*|earlier|saved|existing|usual)\b/iu.test(request)) return undefined;
+  }
   if ([...query].length > 2000) {
     const sentences = query.match(/[^。！？.!?\n]+[。！？.!?]?/gu) ?? [];
     if (!sentences.some((sentence) => /[？?]/u.test(sentence))) return undefined;
-    const selected = sentences.filter((sentence) => /[？?]|不要|不能|不得|不应|禁止|并非|不是|不需要|只(?:按|用|要|能|查|回答)|仅|排除|忽略|\b(?:not|never|only|without|exclude)\b/iu.test(sentence)).join("").trim();
+    const selected = sentences.filter((sentence) => /[？?]|不(?:要|能|得|应|是|需要|用|必|引用|使用|考虑|结合|根据|带入)|无(?:需|须)|别|勿|禁止|并非|只(?:按|用|要|能|查|回答)|仅|排除|忽略|\b(?:not|never|only|without|exclude|ignore)\b/iu.test(sentence)).join("").trim();
     return [...selected].length <= 2000 ? selected : undefined;
   }
   if (!isFollowup(query)) return query;
-  if (!context || !/(?:上次|之前|remember|earlier)/iu.test(query)) return undefined;
+  if (/(?:继续|然后|接下来|第[一二三四五六七八九十\d]+步|\b(?:continue|and then|next step)\b)/iu.test(query)) return undefined;
+  if (!context || !/(?:上次|之前|原来|以前|刚才|先前|照旧|那|这|它|remember|earlier|\b(?:that|it)\b)/iu.test(query)) return undefined;
   return `当前会话最近明确的用户主题：${context}\n当前追问：${query}`;
 }
 

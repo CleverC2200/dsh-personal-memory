@@ -186,6 +186,24 @@ test("protocol two uses the gateway topic query and reports only the facts actua
   assert.match(result.messages.at(-1).content[0].text, /not all|partial/i);
 });
 
+test("protocol two distinguishes a gateway intent skip from empty, partial and matched recall", async () => {
+  for (const [response, expected] of [
+    [{ memories: [], skipped: true }, "skipped"],
+    [{ memories: [] }, "empty"],
+    [{ memories: [], skipped: false }, "empty"],
+    [{ memories: [], skipped: true, partial: true }, "partial"],
+    [{ memories: [saved], skipped: true }, "matched"],
+  ]) {
+    const f = fixture({
+      state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+      recall: async () => ({ scope, ...response }),
+    });
+    const result = await f.run();
+    assert.equal(f.activity.at(-1)?.recall.status, expected);
+    assert.match(result.messages.at(-1).content[0].text, new RegExp(`status: ${expected}`));
+  }
+});
+
 test("short followups use only a committed explicit theme from this session", async () => {
   const f = fixture();
   const ask = async (text, commit = true) => {
@@ -208,6 +226,47 @@ test("short followups use only a committed explicit theme from this session", as
   assert.deepEqual((await ask("那上次说的呢")).queries, []);
   await ask("我的库存要求是什么？", false);
   assert.deepEqual((await ask("那上次说的呢")).queries, []);
+});
+
+test("grounded topic followups keep the recent user theme without recalling continuation steps", async () => {
+  for (const text of ["那个会上呢？", "按之前的来。", "继续", "那继续呢", "接下来呢", "第二步呢"]) {
+    const f = fixture();
+    f.payload.messages = [input("采购会上我之前要求汇报什么？")];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    f.queries.length = 0;
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    if (text === "那个会上呢？" || text === "按之前的来。") {
+      assert.deepEqual(f.queries, [`当前会话最近明确的用户主题：采购会上我之前要求汇报什么？\n当前追问：${text}`]);
+    } else assert.deepEqual(f.queries, []);
+    f.end();
+    await f.flush();
+    assert.equal(f.captures.at(-1).text, text);
+  }
+});
+
+test("quoted personal text and a general topic switch clear the old personal theme", async () => {
+  for (const text of ["请解释“我的采购规则”这句话", "请把“我的采购规则”翻译成英文", "我们换个话题聊聊咖啡怎么冲泡？"]) {
+    const f = fixture();
+    for (const value of ["采购会上我之前要求汇报什么？", text]) {
+      f.payload.messages = [input(value)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    f.queries.length = 0;
+    f.payload.messages = [input("那上次说的呢")];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.deepEqual(f.queries, []);
+  }
 });
 
 test("sensitive input and attachment topic switches cannot become followup context", async () => {
@@ -254,8 +313,20 @@ test("text beyond the generation limit can recall an explicit question without e
   assert.deepEqual(f.captures, []);
 });
 
+test("long input preserves global personal-memory exclusions around the selected question", async () => {
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: true, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+  });
+  const text = `不用考虑我的习惯。${"附录材料。".repeat(600)}行业里常见的值班提醒怎么写？别引用我的个人信息。`;
+  f.payload.messages = [input(text)];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  assert.deepEqual(f.queries, ["不用考虑我的习惯。行业里常见的值班提醒怎么写？别引用我的个人信息。"]);
+  assert.equal(f.payload.messages[0].content[0].text, text);
+});
+
 test("explicit translation, calculation and greeting inputs skip personal fact recall", async () => {
-  for (const text of ["你好", "2 + 3 * 4 = ?", "请把“我是谁”翻译成英语", 'Translate "Who am I" into Chinese']) {
+  for (const text of ["你好", "2 + 3 * 4 = ?", "请把“我是谁”翻译成英语", 'Translate "Who am I" into Chinese', "请把“我之前定的值班提醒要求”翻译成英文", "请把'我之前定的提醒规则'翻译成英文", "请把`我之前定的提醒规则`翻译成英文"]) {
     const f = fixture();
     f.payload.messages = [input(text)];
     f.decision.messages = f.payload.messages;
@@ -263,6 +334,22 @@ test("explicit translation, calculation and greeting inputs skip personal fact r
     assert.deepEqual(f.queries, []);
     assert.equal(f.activity.at(-1)?.recall.status, "skipped");
     assert.match(result.messages.at(-1).content[0].text, /status: skipped/);
+  }
+});
+
+test("translation of the user's existing requirements can recall the original request", async () => {
+  for (const text of [
+    "把我之前定的值班提醒要求翻译成英文",
+    "请把我的值班提醒偏好翻译成英文",
+    "Translate my previously saved reminder requirements into English",
+  ]) {
+    const f = fixture();
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    assert.deepEqual(f.queries, [text]);
+    assert.equal(f.activity.at(-1)?.recall.status, "matched");
+    assert.equal(result.messages.at(-1).source.kind, "plugin:gea-personal-memory");
   }
 });
 
