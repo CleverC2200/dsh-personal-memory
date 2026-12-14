@@ -372,6 +372,10 @@ test("identity replacement discards late ignored-abort lists and clears control 
             scope: current === 1 ? scope : replacement.scope,
             state: current === 1 ? state : replacement,
             items: [],
+            activity: [{
+              at: "2026-12-14T10:00:00.000Z",
+              generation: current === 1 ? "created" : "disabled",
+            }],
           },
         }),
         { headers: { "Content-Type": "application/json" } },
@@ -384,6 +388,7 @@ test("identity replacement discards late ignored-abort lists and clears control 
   release();
   await old;
   assert.equal(controller.getSnapshot().state.scope.userId, "bob");
+  assert.equal(controller.getSnapshot().activity[0].generation, "disabled");
   assert.equal(controller.getSnapshot().identityEpoch, 1);
   controller.clear();
   controller.changeConfirmation("清空");
@@ -391,4 +396,41 @@ test("identity replacement discards late ignored-abort lists and clears control 
   assert.equal(controller.getSnapshot().confirmation, "");
   assert.equal(controller.getSnapshot().removal, null);
   assert.equal(controller.getSnapshot().identityEpoch, 2);
+});
+
+test("recent activity refreshes with the current identity and remains optional for older Hosts", async (t) => {
+  let activity = [{
+    at: "2026-12-14T10:00:00.000Z",
+    recall: { status: "matched", injectedCount: 1, candidateCount: 5 },
+    generation: "unknown",
+  }];
+  const server = createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      ok: true,
+      value: {
+        scope,
+        state,
+        items: [],
+        ...(activity === undefined ? {} : { activity }),
+      },
+    }));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const controller = createMemorySettings({
+    fetch: (path, init) =>
+      fetch("http://127.0.0.1:" + server.address().port + path, init),
+  });
+  await controller.load();
+  assert.deepEqual(controller.getSnapshot().activity, activity);
+  activity = [{ at: "2026-12-14T10:01:00.000Z", generation: "created" }];
+  await controller.load();
+  assert.equal(controller.getSnapshot().activity[0].generation, "created");
+  controller.reset();
+  assert.equal(controller.getSnapshot().activity, null);
+  activity = undefined;
+  await controller.load();
+  assert.equal(controller.getSnapshot().activity, null);
 });

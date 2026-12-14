@@ -30,6 +30,65 @@ function timeLabel(value) {
         minute: "2-digit",
       });
 }
+const generationLabels = {
+  disabled: "本轮未生成，自动生成已关闭。",
+  skipped: "本轮无需生成记忆。",
+  processing: "正在处理，尚未确认保存结果。",
+  created: "已新增记忆。",
+  updated: "已更新记忆。",
+  unchanged: "内容相同，无需更新。",
+  no_candidate: "没有符合保存条件的信息。",
+  partial: "部分处理完成，仍有内容未确认保存。",
+  applied_cleanup: "新内容已生效，旧版清理待确认。",
+  completed: "已处理，旧版回执未说明是否新增或更新。",
+  failed: "保存失败。请重新表达需要记住的信息。",
+  unknown: "保存结果待确认，目前无法确认是否已保存。",
+  invalidated: "原保存请求已失效，未继续处理。",
+};
+function recallLabel(recall) {
+  if (recall.status === "skipped") return "本轮无需查询。";
+  if (recall.status === "empty") return "本轮未找到相关记忆。";
+  if (recall.status === "unavailable") return "查询服务暂不可用。";
+  if (!["matched", "partial"].includes(recall.status)) return "查询结果未知。";
+  const provided = `提供给模型 ${recall.injectedCount} 条。`;
+  const count =
+    recall.candidateCount === undefined
+      ? provided
+      : `召回 ${recall.candidateCount} 条，${provided}`;
+  return recall.status === "partial" ? `部分查询完成，${count}` : count;
+}
+function MemoryActivity({ activity, loading, refresh, identityEpoch }) {
+  return (
+    <details className="gea-memory-activity" key={identityEpoch}>
+      <summary>
+        最近查询与写入结果 <span>{activity.length} 轮</span>
+      </summary>
+      <div className="gea-memory-activity-heading">
+        <p>仅显示当前账号在本机的最近 10 轮结果，不代表模型已采用记忆。</p>
+        <Button size="sm" disabled={loading} onClick={refresh}>
+          {loading ? "刷新中…" : "刷新结果"}
+        </Button>
+      </div>
+      {activity.length === 0 ? (
+        <p className="gea-memory-activity-empty">本机暂无最近结果。</p>
+      ) : (
+        <ol>
+          {activity.map((entry, index) => (
+            <li key={index}>
+              <time dateTime={entry.at}>{timeLabel(entry.at)}</time>
+              {entry.recall && <p>查询：{recallLabel(entry.recall)}</p>}
+              {entry.generation && (
+                <p>
+                  写入：{generationLabels[entry.generation] ?? generationLabels.unknown}
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
+  );
+}
 function MemoryIcon() {
   return (
     <svg
@@ -116,6 +175,14 @@ export function MemorySection({ controller, actions, close }) {
           关闭后不再生成新记忆，已有记忆仍可用于回答。
         </p>
       </div>
+      {view.activity !== null && (
+        <MemoryActivity
+          activity={view.activity}
+          loading={view.loading}
+          refresh={() => void controller.load()}
+          identityEpoch={view.identityEpoch}
+        />
+      )}
       <div className="gea-memory-list-heading">
         <h2>
           我的记忆 <span>{view.state ? `${view.state.count} 条` : ""}</span>
