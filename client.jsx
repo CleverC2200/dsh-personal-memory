@@ -46,16 +46,16 @@ const generationLabels = {
   invalidated: "原保存请求已失效，未继续处理。",
 };
 function recallLabel(recall) {
-  if (recall.status === "skipped") return "本轮无需查询。";
-  if (recall.status === "empty") return "本轮未找到相关记忆。";
-  if (recall.status === "unavailable") return "查询服务暂不可用。";
+  if (recall.status === "skipped") return "本轮未查询个人记忆。";
+  if (recall.status === "empty") return "本轮已查询，未找到相关记忆。";
+  if (recall.status === "unavailable") return "本轮查询未能完成。";
   if (!["matched", "partial"].includes(recall.status)) return "查询结果未知。";
   const provided = `提供给模型 ${recall.injectedCount} 条。`;
   const count =
     recall.candidateCount === undefined
       ? provided
       : `召回 ${recall.candidateCount} 条，${provided}`;
-  return recall.status === "partial" ? `部分查询完成，${count}` : count;
+  return recall.status === "partial" ? `本轮查询部分完成或受限，${count}` : `已找到相关记忆，${count}`;
 }
 function MemoryActivity({ activity, loading, refresh, identityEpoch }) {
   return (

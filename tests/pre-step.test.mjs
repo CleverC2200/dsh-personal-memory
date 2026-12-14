@@ -204,6 +204,41 @@ test("protocol two distinguishes a gateway intent skip from empty, partial and m
   }
 });
 
+test("partial facts keep the same recall status in model context and recent activity", async () => {
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+    recall: async () => ({ scope, memories: [saved], partial: true }),
+  });
+  const result = await f.run();
+  assert.match(result.messages.at(-1).content[0].text, /Personal memory recall status: partial\./);
+  assert.deepEqual(f.activity.at(-1).recall, { status: "partial", injectedCount: 1 });
+});
+
+test("recall context requires per-question evidence without inventing coverage or searching prohibited parts", async () => {
+  for (const memories of [[saved], []]) {
+    const f = fixture({
+      state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+      recall: async (query) => {
+        f.queries.push(query);
+        return { scope, memories, partial: true };
+      },
+    });
+    const query = "我的沟通要求是什么？协作流程先按当前对话说明，禁止查询这部分记忆。";
+    f.payload.messages = [input(query)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    const body = result.messages.at(-1).content[0].text;
+    assert.deepEqual(f.queries, [query]);
+    assert.match(body, /Answer each question separately/);
+    assert.match(body, /insufficient evidence or execution limits/);
+    assert.match(body, /Do not infer which question lacks evidence from a partial status alone/);
+    assert.match(body, /Honor local no-search instructions within their stated scope/);
+    assert.match(body, /Prohibited parts are not failed searches/);
+    assert.match(body, /never provided/);
+    assert.match(body, /do not claim the model adopted/);
+  }
+});
+
 test("short followups use only a committed explicit theme from this session", async () => {
   const f = fixture();
   const ask = async (text, commit = true) => {
@@ -827,7 +862,7 @@ test("one failed lookup keeps the other match and reports incomplete empty searc
     f.decision.messages = f.payload.messages;
     const result = await f.run();
     const body = result.messages.at(-1).content[0].text;
-    assert.match(body, memories.length ? /status: matched/ : /status: unavailable/);
+    assert.match(body, memories.length ? /status: partial/ : /status: unavailable/);
     if (memories.length) assert.match(body, /用户偏好简短中文回复/);
   }
 });
@@ -856,7 +891,7 @@ test(
     await new Promise(setImmediate);
     deadline.abort(Error("lookup deadline"));
     const result = await pending;
-    assert.match(result.messages.at(-1).content[0].text, /status: matched/);
+    assert.match(result.messages.at(-1).content[0].text, /status: partial/);
     assert.match(result.messages.at(-1).content[0].text, /用户偏好简短中文回复/);
   },
 );
@@ -912,7 +947,7 @@ test("merged recall keeps one five-entry content budget across both lookups", as
   const result = await f.run();
   const body = result.messages.at(-1).content[0].text;
   assert.equal((body.match(/\[(?:original|supplement)-\d\]/g) ?? []).length, 5);
-  assert.ok([...body].length < 6500);
+  assert.ok([...body].length < 6500, `Injected context contains ${[...body].length} characters`);
 });
 
 test("both lookups share the 6000-character content budget without duplicating or truncating facts", async () => {
