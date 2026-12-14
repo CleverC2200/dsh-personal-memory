@@ -326,7 +326,7 @@ test("long input preserves global personal-memory exclusions around the selected
 });
 
 test("explicit translation, calculation and greeting inputs skip personal fact recall", async () => {
-  for (const text of ["你好", "2 + 3 * 4 = ?", "请把“我是谁”翻译成英语", 'Translate "Who am I" into Chinese', "请把“我之前定的值班提醒要求”翻译成英文", "请把'我之前定的提醒规则'翻译成英文", "请把`我之前定的提醒规则`翻译成英文"]) {
+  for (const text of ["你好", "2 + 3 * 4 = ?", "请把“我是谁”翻译成英语", 'Translate "Who am I" into Chinese', "请把“我之前定的值班提醒要求”翻译成英文", "请把'我之前定的提醒规则'翻译成英文", "请把`我之前定的提醒规则`翻译成英文", "请把“我已保存的个人格式”翻译成英文", "请把他说的我的个人约定翻译成英文"]) {
     const f = fixture();
     f.payload.messages = [input(text)];
     f.decision.messages = f.payload.messages;
@@ -341,6 +341,9 @@ test("translation of the user's existing requirements can recall the original re
   for (const text of [
     "把我之前定的值班提醒要求翻译成英文",
     "请把我的值班提醒偏好翻译成英文",
+    "请把我已保存的个人格式翻译成英文",
+    "请把我的值班提醒约定翻译成英文",
+    "Translate my saved personal format into English",
     "Translate my previously saved reminder requirements into English",
   ]) {
     const f = fixture();

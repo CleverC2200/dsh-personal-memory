@@ -270,7 +270,8 @@ function retrievalQuery(query, context) {
     return undefined;
   if (/^(?:请)?(?:帮我)?(?:把|将).+(?:翻译成|译成)|^(?:请)?翻译(?:以下|这|成|为|[:：])|^translate\b/iu.test(query)) {
     const request = unquotedRequest(query);
-    if (!/(?:我|本人)(?:的|之前|上次|以前|先前|已保存|原来).*(?:要求|规则|偏好|习惯)|\bmy\s+(?:previous\w*|earlier|saved|existing|usual)\b/iu.test(request)) return undefined;
+    if (/(?:他|她|别人|对方)(?:说|提到)|转述|引用|\b(?:he|she|they)\s+(?:said|says)|\bquot(?:e|ed)\b/iu.test(request)) return undefined;
+    if (!/(?:我|本人)(?:的|之前|上次|以前|先前|已保存|原来).*(?:要求|规则|偏好|习惯|格式|约定|规范)|\bmy\s+(?:previous\w*|earlier|saved|existing|usual)\b/iu.test(request)) return undefined;
   }
   if ([...query].length > 2000) {
     const sentences = query.match(/[^。！？.!?\n]+[。！？.!?]?/gu) ?? [];
