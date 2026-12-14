@@ -78,6 +78,7 @@ test(
       python.once("exit", () => reject(Error("fixture exited")));
     });
     const epoch = new AbortController();
+    const recallRequests = [];
     const gateway = new PersonalMemoryGateway("http://127.0.0.1:" + JSON.parse(line).port, {
       allowPrivateHttp: true,
       timeoutMs: 3000,
@@ -87,7 +88,16 @@ test(
         signal: epoch.signal,
       }),
       expire() {},
-      fetch,
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
+        if (new URL(url).pathname === "/v1/memory/recall") {
+          recallRequests.push({
+            query: JSON.parse(init.body).query,
+            result: (await response.clone().json()).result,
+          });
+        }
+        return response;
+      },
     });
     const ctx = new Context();
     t.after(() => ctx.fiber.dispose());
@@ -215,19 +225,34 @@ test(
             event.data.source.kind === "plugin:gea-personal-memory",
         ),
     );
-    await send("你好");
+    const beforeGeneralTask = recallRequests.length;
+    await send("解释库存周转率是什么意思？");
     await activity([
       { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
       matchedDisabled, matchedUnchanged, emptyCreated, emptyDisabled,
     ]);
+    assert.equal(recallRequests.length, beforeGeneralTask + 1);
+    assert.equal(recallRequests.at(-1).query, "解释库存周转率是什么意思？");
+    assert.equal(recallRequests.at(-1).result.skipped, true);
+    assert.deepEqual(recallRequests.at(-1).result.memories, []);
+    const generalTaskMessages = adapter.requests.at(-1).messages;
+    assert.equal(generalTaskMessages.at(-1).source.kind, "plugin:gea-personal-memory-status");
+    assert.match(generalTaskMessages.at(-1).content[0].text, /recall status: skipped/);
+    await send("你好");
+    await activity([
+      { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
+      { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
+      matchedDisabled, matchedUnchanged, emptyCreated, emptyDisabled,
+    ]);
+    assert.equal(recallRequests.length, beforeGeneralTask + 1);
     assert.deepEqual(adapter.requests.map((request) => {
       const current = request.messages.findLastIndex((message) => message.source.kind === "user");
       return request.messages.slice(current + 1)
         .filter((message) => message.source.kind === "plugin:gea-personal-memory").length;
-    }), [0, 0, 1, 1, 0]);
+    }), [0, 0, 1, 1, 0, 0]);
     const finalMessages = adapter.requests.at(-1).messages;
     assert.equal(finalMessages.at(-1).source.kind, "plugin:gea-personal-memory-status");
     assert.match(finalMessages.at(-1).content[0].text, /recall status: skipped/);
-    assert.equal(adapter.requests.length, 5);
+    assert.equal(adapter.requests.length, 6);
   },
 );
