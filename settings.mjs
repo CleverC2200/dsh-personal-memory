@@ -4,6 +4,7 @@ export function createMemorySettings({
   let snapshot = {
     state: null,
     items: [],
+    activity: null,
     loading: false,
     saving: false,
     error: "",
@@ -60,7 +61,11 @@ export function createMemorySettings({
       try {
         const result = await request("list", {}, identity);
         if (identity !== lifetime) return;
-        publish({ state: result.state, items: result.items });
+        publish({
+          state: result.state,
+          items: result.items,
+          activity: result.activity ?? null,
+        });
         if (
           result.state.pendingCleanup &&
           !snapshot.removalPending &&
@@ -430,6 +435,7 @@ export function createMemorySettings({
         confirmation: "",
         state: null,
         items: [],
+        activity: null,
         loading: false,
         saving: false,
         error: "",

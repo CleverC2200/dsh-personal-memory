@@ -304,3 +304,61 @@
   overflow-y: auto;
   color: var(--dsw-alias-label-secondary, #62656e);
 }
+
+.gea-memory-activity {
+  border: 1px solid var(--memory-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 24px;
+}
+.gea-memory-activity summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.gea-memory-activity summary span {
+  color: var(--memory-muted);
+  font-size: 12px;
+  font-weight: 400;
+  margin-left: 8px;
+}
+.gea-memory-activity summary:focus-visible {
+  outline: 2px solid var(--memory-accent);
+  outline-offset: 4px;
+}
+.gea-memory-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.gea-memory-activity-heading p,
+.gea-memory-activity-empty,
+.gea-memory-activity time {
+  color: var(--memory-muted);
+  font-size: 12px;
+}
+.gea-memory-activity-heading button {
+  flex: none;
+}
+.gea-memory-activity-empty {
+  margin-top: 12px !important;
+}
+.gea-memory-activity ol {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.gea-memory-activity li {
+  border-top: 1px solid var(--memory-border);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.gea-memory-activity li:last-child {
+  padding-bottom: 0;
+}
+.gea-memory-activity time {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 4px;
+}

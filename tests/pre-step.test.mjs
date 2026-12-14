@@ -21,11 +21,13 @@ function fixture(overrides = {}, config = { enabled: true }) {
   const hooks = new Map();
   const captures = [];
   const queries = [];
+  const activity = [];
   const session = { id: "session-1", header: { origin: "user" } };
   const service = {
     authenticated: () => true,
     identitySignal: () => identity.signal,
     watch: () => () => {},
+    reportActivity: (identity, event) => activity.push({ identity, ...event }),
     bindSession: async () => {},
     assertSession: async () => {},
     state: async () => ({
@@ -69,6 +71,7 @@ function fixture(overrides = {}, config = { enabled: true }) {
     controller,
     captures,
     queries,
+    activity,
     decision,
     payload,
     run: (next = async () => decision) => hooks.get("agent/pre-step")?.(payload, next) ?? next(),
@@ -84,7 +87,7 @@ function fixture(overrides = {}, config = { enabled: true }) {
       return hooks.get("session/event")?.(session, {
         type: "turn/end",
         time: Date.now(),
-        data: { turn: 1, reason: "complete" },
+        data: { turn: payload.turn, reason: "complete" },
       });
     },
     flush: () => hooks.get("session/flush")?.(session),
@@ -102,6 +105,384 @@ test("pre-step appends scoped personal memory and generation runs only after tur
   await f.flush();
   assert.equal(f.captures[0].text, "我喜欢简短中文回复");
   assert.equal(f.captures[0].source.messageId, f.payload.messages[0].id);
+});
+
+test("a lost generation reply is recovered by its original operation receipt", async () => {
+  let submitted;
+  const f = fixture({
+    generate: async (value) => {
+      submitted = value;
+      throw Error("MEMORY_TIMEOUT");
+    },
+    operation: async (operationId) => {
+      assert.equal(operationId, submitted.operationId);
+      return { scope, operationId, status: "completed", outcome: "created" };
+    },
+  });
+  await f.run();
+  f.end();
+  await f.flush();
+  assert.equal(f.activity.at(-1)?.generation, "created");
+  assert.equal(f.activity.at(-1).identity, f.identity.signal);
+  assert.equal(new Set(f.activity.map((event) => event.id)).size, 1);
+});
+
+test("an unregistered transient failure retries the same source once only while admission is current", async () => {
+  for (const changed of [false, true]) {
+    const submissions = [];
+    let reads = 0;
+    const f = fixture({
+      state: async () => ({
+        scope,
+        generationEnabled: true,
+        revision: changed && ++reads > 2 ? 2 : 1,
+        bankGeneration: 0,
+      }),
+      generate: async (value) => {
+        submissions.push(value);
+        if (submissions.length === 1) throw Error("MEMORY_GATEWAY_UNAVAILABLE");
+        return { scope, operationId: value.operationId, status: "completed", outcome: "updated" };
+      },
+      operation: async () => { throw Error("MEMORY_NOT_FOUND"); },
+    });
+    await f.run();
+    f.end();
+    await f.flush();
+    assert.equal(submissions.length, changed ? 1 : 2);
+    if (!changed) assert.deepEqual(submissions[0], submissions[1]);
+    assert.equal(f.activity.at(-1)?.generation, changed ? "invalidated" : "updated");
+  }
+});
+
+test("accepted processing receipts finish by lookup without resubmission", async () => {
+  let submissions = 0;
+  const f = fixture({
+    generate: async (value) => {
+      submissions++;
+      return { scope, operationId: value.operationId, status: "processing" };
+    },
+    operation: async (operationId) => ({ scope, operationId, status: "completed", outcome: "unchanged" }),
+  });
+  await f.run();
+  f.end();
+  await f.flush();
+  assert.equal(submissions, 1);
+  assert.equal(f.activity.at(-1)?.generation, "unchanged");
+});
+
+test("protocol two uses the gateway topic query and reports only the facts actually injected", async () => {
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+    recall: async (query) => {
+      f.queries.push(query);
+      return { scope, candidateCount: 8, memories: Array.from({ length: 6 }, (_, i) => ({ ...saved, id: `fact-${i}` })) };
+    },
+  });
+  f.payload.messages = [input("我的工作习惯是什么")];
+  f.decision.messages = f.payload.messages;
+  const result = await f.run();
+  assert.deepEqual(f.queries, ["我的工作习惯是什么"]);
+  assert.deepEqual(f.activity.at(-1)?.recall, { status: "partial", injectedCount: 5, candidateCount: 8 });
+  assert.match(result.messages.at(-1).content[0].text, /not all|partial/i);
+});
+
+test("protocol two distinguishes a gateway intent skip from empty, partial and matched recall", async () => {
+  for (const [response, expected] of [
+    [{ memories: [], skipped: true }, "skipped"],
+    [{ memories: [] }, "empty"],
+    [{ memories: [], skipped: false }, "empty"],
+    [{ memories: [], skipped: true, partial: true }, "partial"],
+    [{ memories: [saved], skipped: true }, "matched"],
+  ]) {
+    const f = fixture({
+      state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+      recall: async () => ({ scope, ...response }),
+    });
+    const result = await f.run();
+    assert.equal(f.activity.at(-1)?.recall.status, expected);
+    assert.match(result.messages.at(-1).content[0].text, new RegExp(`status: ${expected}`));
+  }
+});
+
+test("partial facts keep the same recall status in model context and recent activity", async () => {
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+    recall: async () => ({ scope, memories: [saved], partial: true }),
+  });
+  const result = await f.run();
+  assert.match(result.messages.at(-1).content[0].text, /Personal memory recall status: partial\./);
+  assert.deepEqual(f.activity.at(-1).recall, { status: "partial", injectedCount: 1 });
+});
+
+test("recall context requires per-question evidence without inventing coverage or searching prohibited parts", async () => {
+  for (const memories of [[saved], []]) {
+    const f = fixture({
+      state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+      recall: async (query) => {
+        f.queries.push(query);
+        return { scope, memories, partial: true };
+      },
+    });
+    const query = "我的沟通要求是什么？协作流程先按当前对话说明，禁止查询这部分记忆。";
+    f.payload.messages = [input(query)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    const body = result.messages.at(-1).content[0].text;
+    assert.deepEqual(f.queries, [query]);
+    assert.match(body, /Answer each question separately/);
+    assert.match(body, /insufficient evidence or execution limits/);
+    assert.match(body, /Do not infer which question lacks evidence from a partial status alone/);
+    assert.match(body, /Honor local no-search instructions within their stated scope/);
+    assert.match(body, /Prohibited parts are not failed searches/);
+    assert.match(body, /never provided/);
+    assert.match(body, /do not claim the model adopted/);
+  }
+});
+
+test("short followups use only a committed explicit theme from this session", async () => {
+  const f = fixture();
+  const ask = async (text, commit = true) => {
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    const before = f.queries.length;
+    const result = await f.run();
+    f.end(commit);
+    await f.flush();
+    f.payload.turn++;
+    return { queries: f.queries.slice(before), result };
+  };
+  assert.deepEqual((await ask("那上次说的呢")).queries, []);
+  await ask("采购会上我之前要求汇报什么？");
+  const followup = await ask("那上次说的呢");
+  assert.equal(followup.queries.length, 1);
+  assert.match(followup.queries[0], /采购会上我之前要求汇报什么/);
+  assert.equal(f.captures.at(-1).text, "那上次说的呢");
+  await ask("咖啡如何冲泡？");
+  assert.deepEqual((await ask("那上次说的呢")).queries, []);
+  await ask("我的库存要求是什么？", false);
+  assert.deepEqual((await ask("那上次说的呢")).queries, []);
+});
+
+test("grounded topic followups keep the recent user theme without recalling continuation steps", async () => {
+  for (const text of ["那个会上呢？", "按之前的来。", "继续", "那继续呢", "接下来呢", "第二步呢"]) {
+    const f = fixture();
+    f.payload.messages = [input("采购会上我之前要求汇报什么？")];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    f.queries.length = 0;
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    if (text === "那个会上呢？" || text === "按之前的来。") {
+      assert.deepEqual(f.queries, [`当前会话最近明确的用户主题：采购会上我之前要求汇报什么？\n当前追问：${text}`]);
+    } else assert.deepEqual(f.queries, []);
+    f.end();
+    await f.flush();
+    assert.equal(f.captures.at(-1).text, text);
+  }
+});
+
+test("quoted personal text and a general topic switch clear the old personal theme", async () => {
+  for (const text of ["请解释“我的采购规则”这句话", "请把“我的采购规则”翻译成英文", "我们换个话题聊聊咖啡怎么冲泡？"]) {
+    const f = fixture();
+    for (const value of ["采购会上我之前要求汇报什么？", text]) {
+      f.payload.messages = [input(value)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    f.queries.length = 0;
+    f.payload.messages = [input("那上次说的呢")];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.deepEqual(f.queries, []);
+  }
+});
+
+test("sensitive input and attachment topic switches cannot become followup context", async () => {
+  const f = fixture();
+  const ask = async (message) => {
+    f.payload.messages = [message];
+    f.decision.messages = f.payload.messages;
+    const before = f.queries.length;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    return f.queries.slice(before);
+  };
+  await ask(input("我的采购规则是什么？"));
+  assert.deepEqual(await ask(input("我的密码是 fixture-sensitive-secret")), []);
+  assert.deepEqual(await ask(input("那上次说的呢")), []);
+  await ask(input("我的采购规则是什么？"));
+  await ask(createUserMessage({ source: { kind: "user" }, content: [{ type: "image_url", image_url: "fixture-image" }] }));
+  assert.deepEqual(await ask(input("那上次说的呢")), []);
+});
+
+test("long input recalls its explicit question with all negative constraints and retains original capture", async () => {
+  const f = fixture();
+  const text = `不要带入早会规则。${"附录材料。".repeat(600)}采购会上我需要汇报什么？只按已保存的要求回答。`;
+  f.payload.messages = [input(text)];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  assert.deepEqual(f.queries, ["不要带入早会规则。采购会上我需要汇报什么？只按已保存的要求回答。"]);
+  assert.equal(f.payload.messages[0].content[0].text, text);
+  f.end();
+  await f.flush();
+  assert.equal(f.captures[0].text, text);
+});
+
+test("text beyond the generation limit can recall an explicit question without entering capture", async () => {
+  const f = fixture();
+  f.payload.messages = [input(`${"附录材料。".repeat(1700)}我的库存规则是什么？`)];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  assert.deepEqual(f.queries, ["我的库存规则是什么？"]);
+  f.end();
+  await f.flush();
+  assert.deepEqual(f.captures, []);
+});
+
+test("long input preserves global personal-memory exclusions around the selected question", async () => {
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: true, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+  });
+  const text = `不用考虑我的习惯。${"附录材料。".repeat(600)}行业里常见的值班提醒怎么写？别引用我的个人信息。`;
+  f.payload.messages = [input(text)];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  assert.deepEqual(f.queries, ["不用考虑我的习惯。行业里常见的值班提醒怎么写？别引用我的个人信息。"]);
+  assert.equal(f.payload.messages[0].content[0].text, text);
+});
+
+test("explicit translation, calculation and greeting inputs skip personal fact recall", async () => {
+  for (const text of ["你好", "2 + 3 * 4 = ?", "请把“我是谁”翻译成英语", 'Translate "Who am I" into Chinese', "请把“我之前定的值班提醒要求”翻译成英文", "请把'我之前定的提醒规则'翻译成英文", "请把`我之前定的提醒规则`翻译成英文", "请把“我已保存的个人格式”翻译成英文", "请把他说的我的个人约定翻译成英文"]) {
+    const f = fixture();
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    assert.deepEqual(f.queries, []);
+    assert.equal(f.activity.at(-1)?.recall.status, "skipped");
+    assert.match(result.messages.at(-1).content[0].text, /status: skipped/);
+  }
+});
+
+test("translation of the user's existing requirements can recall the original request", async () => {
+  for (const text of [
+    "把我之前定的值班提醒要求翻译成英文",
+    "请把我的值班提醒偏好翻译成英文",
+    "请把我已保存的个人格式翻译成英文",
+    "请把我的值班提醒约定翻译成英文",
+    "Translate my saved personal format into English",
+    "Translate my previously saved reminder requirements into English",
+  ]) {
+    const f = fixture();
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    assert.deepEqual(f.queries, [text]);
+    assert.equal(f.activity.at(-1)?.recall.status, "matched");
+    assert.equal(result.messages.at(-1).source.kind, "plugin:gea-personal-memory");
+  }
+});
+
+test("isolated demonstrative and previous-style requests never select a personal fact", async () => {
+  for (const text of ["那个会上呢？", "那项要求怎么样？", "按之前的来。", "上次呢？", "按原来的方式。"]) {
+    const f = fixture();
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.deepEqual(f.queries, []);
+    assert.equal(f.activity.at(-1)?.recall.status, "skipped");
+  }
+});
+
+test("known failed receipts remain failures and successful mixed writes remain successful", async () => {
+  for (const outcomes of [["failed"], ["created", "updated"]]) {
+    let index = 0;
+    const f = fixture({ generate: async (value) => {
+      const outcome = outcomes[index++];
+      return { scope, operationId: value.operationId, status: outcome === "failed" ? "failed" : "completed", outcome: outcome === "failed" ? undefined : outcome, errorCode: "MEMORY_BACKEND_UNAVAILABLE" };
+    } });
+    f.payload.messages = outcomes.map((_, i) => input(`我负责第 ${i + 1} 个岗位`));
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    assert.equal(f.activity.at(-1)?.generation, outcomes.length === 1 ? "failed" : "updated");
+  }
+});
+
+test("an applied change stays visible while cleanup is unknown and transitions only after confirmation", async () => {
+  for (const unavailable of [false, true]) {
+    const f = fixture({
+      generate: async (value) => ({ scope, operationId: value.operationId, status: "unknown", outcome: "applied_cleanup" }),
+      operation: async (operationId) => {
+        assert.equal(f.activity.at(-1).generation, "applied_cleanup");
+        if (unavailable) throw Error("MEMORY_BACKEND_UNAVAILABLE");
+        return { scope, operationId, status: "completed", outcome: "updated" };
+      },
+    });
+    await f.run();
+    f.end();
+    await f.flush();
+    assert.equal(f.activity.at(-1)?.generation, unavailable ? "applied_cleanup" : "updated");
+  }
+});
+
+test("a repeated committed source reuses its local receipt without another write", async () => {
+  const f = fixture();
+  await f.run();
+  f.end();
+  await f.flush();
+  f.payload.turn++;
+  await f.run();
+  f.end();
+  await f.flush();
+  assert.equal(f.captures.length, 1);
+  assert.equal(f.activity.at(-1)?.generation, "completed");
+});
+
+test("ignored background request deadlines release flush and retain an unknown outcome", { timeout: 1000 }, async (t) => {
+  const deadline = new AbortController();
+  const originalTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms) => ms === 35_000 ? deadline.signal : originalTimeout(ms));
+  let started;
+  const ready = new Promise((resolve) => { started = resolve; });
+  const f = fixture({
+    generate: async () => {
+      started();
+      return new Promise(() => {});
+    },
+    operation: async () => { throw Error("MEMORY_GATEWAY_UNAVAILABLE"); },
+  });
+  await f.run();
+  f.end();
+  await ready;
+  deadline.abort(new DOMException("Timed out", "TimeoutError"));
+  await f.flush();
+  assert.equal(f.activity.at(-1)?.generation, "unknown");
+});
+
+test("identity cancellation releases ignored generation without lookup or late activity", { timeout: 1000 }, async () => {
+  let started;
+  const ready = new Promise((resolve) => { started = resolve; });
+  const f = fixture({
+    generate: async () => { started(); return new Promise(() => {}); },
+    operation: async () => assert.fail("old identity must not query receipts"),
+  });
+  await f.run();
+  f.end();
+  await ready;
+  const reports = f.activity.length;
+  f.identity.abort();
+  await f.flush();
+  assert.equal(f.activity.length, reports);
 });
 test("server OFF keeps recall and never replays inputs observed before enable", async () => {
   let enabled = false;
@@ -415,12 +796,10 @@ test("direct identity, preference and habit questions keep their subject lookup"
   }
 });
 
-test("quoted identity questions in translation, film and philosophy requests do not add a profile lookup", async () => {
+test("quoted identity questions in film and philosophy requests do not add a profile lookup", async () => {
   for (const query of [
-    "请把“我是谁”翻译成英语",
     "请解释“我是谁”这个哲学问题",
     "介绍电影《我是谁》的剧情",
-    'Translate "Who am I" into Chinese',
   ]) {
     const f = fixture();
     f.payload.messages = [input(query)];
@@ -483,7 +862,7 @@ test("one failed lookup keeps the other match and reports incomplete empty searc
     f.decision.messages = f.payload.messages;
     const result = await f.run();
     const body = result.messages.at(-1).content[0].text;
-    assert.match(body, memories.length ? /status: matched/ : /status: unavailable/);
+    assert.match(body, memories.length ? /status: partial/ : /status: unavailable/);
     if (memories.length) assert.match(body, /用户偏好简短中文回复/);
   }
 });
@@ -512,7 +891,7 @@ test(
     await new Promise(setImmediate);
     deadline.abort(Error("lookup deadline"));
     const result = await pending;
-    assert.match(result.messages.at(-1).content[0].text, /status: matched/);
+    assert.match(result.messages.at(-1).content[0].text, /status: partial/);
     assert.match(result.messages.at(-1).content[0].text, /用户偏好简短中文回复/);
   },
 );
@@ -568,7 +947,7 @@ test("merged recall keeps one five-entry content budget across both lookups", as
   const result = await f.run();
   const body = result.messages.at(-1).content[0].text;
   assert.equal((body.match(/\[(?:original|supplement)-\d\]/g) ?? []).length, 5);
-  assert.ok([...body].length < 6500);
+  assert.ok([...body].length < 6500, `Injected context contains ${[...body].length} characters`);
 });
 
 test("both lookups share the 6000-character content budget without duplicating or truncating facts", async () => {
