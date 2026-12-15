@@ -1002,3 +1002,21 @@ test("a topic the user barred from lookup cannot be carried into an elliptical q
   await f.run();
   assert.deepEqual(f.queries, []);
 });
+
+test("version follow-ups use the corrected personal subject only within the same session", async () => {
+  for (const [prior, linked] of [["改问我的公开版格式。", true], ["别查我的内部版格式。", false], ["我在核对周三的例会。", false]]) {
+    const f = fixture();
+    f.payload.messages = [input(prior)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    f.queries.length = 0;
+    const query = "那版我喜欢用什么字体？";
+    f.payload.messages = [input(query)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.equal(f.queries[0], linked ? "当前会话最近明确的用户主题：" + prior + "\n当前追问：" + query : query);
+  }
+});

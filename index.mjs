@@ -7,7 +7,7 @@ export { pluginPackageVersion } from "./package-version.mjs";
 export const name = "gea-personal-memory";
 export const inject = ["geaMemory"];
 export const Config = z.object({});
-const recallAnswerGuidance = "Answer each question separately with relevant evidence; state insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Retrieval status does not prove full coverage or that the user never provided missing facts; do not claim the model adopted the supplied context.";
+const recallAnswerGuidance = "Answer each question separately with relevant evidence; state insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Answer with the supported fact or rule first. Unless a verbatim quote was requested, describe the known practice in your own words. 缺少原文时仍需直接回答有依据的做法和先后顺序，只对确实缺失的细节说明未知。 Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Retrieval status does not prove full coverage or that the user never provided missing facts; do not claim the model adopted the supplied context.";
 
 export function apply(ctx) {
   const admissions = new Map();
@@ -265,10 +265,15 @@ function detailFollowup(query) {
     && !excludesLookup(query) && !/(?:排除|改问|换个)/u.test(query);
 }
 
+function versionFollowup(query) {
+  return [...query].length <= 60 && /^[那这](?:一)?版(?:我|的).+(?:什么|哪|几|多少|如何|怎么|多久|谁|吗|呢)/u.test(query)
+    && !excludesLookup(query) && !/(?:排除|改问|换个)/u.test(query);
+}
+
 function isFollowup(query) {
   if ([...query].length > 60) return false;
   const text = query.replace(/[？?。.!！\s]+$/u, "");
-  return detailFollowup(query) || /^(?:那(?:个)?|这(?:个|些)?|它)?\s*(?:继续(?:呢)?|然后呢|接下来呢|第[一二三四五六七八九十\d]+步(?:呢)?|(?:上次|之前)(?:说的|说过的|提到的|那个)?(?:呢|怎么样)?|怎么做|怎么办)$|^(?:continue|and then|what about (?:that|it)|next step)$/iu.test(text) ||
+  return versionFollowup(query) || detailFollowup(query) || /^(?:那(?:个)?|这(?:个|些)?|它)?\s*(?:继续(?:呢)?|然后呢|接下来呢|第[一二三四五六七八九十\d]+步(?:呢)?|(?:上次|之前)(?:说的|说过的|提到的|那个)?(?:呢|怎么样)?|怎么做|怎么办)$|^(?:continue|and then|what about (?:that|it)|next step)$/iu.test(text) ||
     /^(?:那(?:个|些|场|份|件|位|种|项)?|这(?:个|些|场|份|件|位|种|项)?|它).{0,12}(?:呢|怎么样|怎么办|如何)$/u.test(text) ||
     /^(?:(?:按|照|按照)(?:之前|上次|原来|以前|刚才|先前)(?:的)?(?:来|办|做|处理|要求|方式|格式)?|还是照旧|照旧)$/u.test(text);
 }
@@ -288,6 +293,11 @@ function retrievalQuery(query, context) {
     if (!sentences.some((sentence) => /[？?]/u.test(sentence))) return undefined;
     const selected = sentences.filter((sentence) => /[？?]|不(?:要|能|得|应|是|需要|用|必|引用|使用|考虑|结合|根据|带入)|无(?:需|须)|别|勿|禁止|并非|只(?:按|用|要|能|查|回答)|仅|排除|忽略|\b(?:not|never|only|without|exclude|ignore)\b/iu.test(sentence)).join("").trim();
     return [...selected].length <= 2000 ? selected : undefined;
+  }
+  if (versionFollowup(query)) {
+    return context && /版(?:本|[\p{Script=Han}])/u.test(context)
+      ? "当前会话最近明确的用户主题：" + context + "\n当前追问：" + query
+      : query;
   }
   if (!isFollowup(query)) return query;
   const detail = detailFollowup(query);
