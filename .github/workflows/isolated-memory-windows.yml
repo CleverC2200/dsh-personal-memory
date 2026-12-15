@@ -1,0 +1,21 @@
+name: Memory isolated Windows check
+on:
+  push:
+    branches: [codex/memory-dialogue-recheck-win-1215]
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/pre-step.test.mjs tests/settings.test.mjs tests/package-version.test.mjs
+      - run: npm run build:client
+      - run: npm run check:package
