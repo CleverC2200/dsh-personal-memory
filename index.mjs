@@ -163,7 +163,7 @@ export function apply(ctx) {
         if (!round.contexts.has(event.data.id)) continue;
         const text = round.contexts.get(event.data.id);
         if (text !== false) {
-          if (text && /(?:我(?!们)|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(unquotedRequest(text))) {
+          if (text && !excludesLookup(text) && /(?:我(?!们)|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(unquotedRequest(text))) {
             contexts.delete(session.id);
             contexts.set(session.id, { identity: round.identity, text });
             if (contexts.size > 100) contexts.delete(contexts.keys().next().value);
@@ -256,10 +256,19 @@ function recallQueries(query) {
   return [query, prefix + [...query].slice(0, 2000 - [...prefix].length).join("")];
 }
 
+function excludesLookup(query) {
+  return /(?:不(?:要|用|准|许|得|必|需要)?|别|无需|禁止|请勿|排除|勿).{0,8}(?:查|读|搜|调取|检索|引用|参考|使用|结合|依赖|记忆)|\b(?:do not|don.t|never|without)\b.{0,24}\b(?:use|recall|look up|memor(?:y|ies))\b/iu.test(query);
+}
+
+function detailFollowup(query) {
+  return /^(?:(?:那|这)(?:两|三|几)(?:趟|回|次|场|份|个|种|类|条|处)|(?:举例|示例|开头|结尾|格式|措辞|排版|细节)部分|(?:我)?到那(?:儿|里)的).{1,50}(?:什么|哪|几|多少|如何|怎么|多久|谁|要不要|吗|呢)/u.test(query)
+    && !excludesLookup(query) && !/(?:排除|改问|换个)/u.test(query);
+}
+
 function isFollowup(query) {
   if ([...query].length > 60) return false;
   const text = query.replace(/[？?。.!！\s]+$/u, "");
-  return /^(?:那(?:个)?|这(?:个|些)?|它)?\s*(?:继续(?:呢)?|然后呢|接下来呢|第[一二三四五六七八九十\d]+步(?:呢)?|(?:上次|之前)(?:说的|说过的|提到的|那个)?(?:呢|怎么样)?|怎么做|怎么办)$|^(?:continue|and then|what about (?:that|it)|next step)$/iu.test(text) ||
+  return detailFollowup(query) || /^(?:那(?:个)?|这(?:个|些)?|它)?\s*(?:继续(?:呢)?|然后呢|接下来呢|第[一二三四五六七八九十\d]+步(?:呢)?|(?:上次|之前)(?:说的|说过的|提到的|那个)?(?:呢|怎么样)?|怎么做|怎么办)$|^(?:continue|and then|what about (?:that|it)|next step)$/iu.test(text) ||
     /^(?:那(?:个|些|场|份|件|位|种|项)?|这(?:个|些|场|份|件|位|种|项)?|它).{0,12}(?:呢|怎么样|怎么办|如何)$/u.test(text) ||
     /^(?:(?:按|照|按照)(?:之前|上次|原来|以前|刚才|先前)(?:的)?(?:来|办|做|处理|要求|方式|格式)?|还是照旧|照旧)$/u.test(text);
 }
@@ -281,8 +290,10 @@ function retrievalQuery(query, context) {
     return [...selected].length <= 2000 ? selected : undefined;
   }
   if (!isFollowup(query)) return query;
-  if (/(?:继续|然后|接下来|第[一二三四五六七八九十\d]+步|\b(?:continue|and then|next step)\b)/iu.test(query)) return undefined;
-  if (!context || !/(?:上次|之前|原来|以前|刚才|先前|照旧|那|这|它|remember|earlier|\b(?:that|it)\b)/iu.test(query)) return undefined;
+  const detail = detailFollowup(query);
+  if (!context && detail && /[？?。；;].*(?:我的|我在|本人)/u.test(query)) return query;
+  if (!detail && /(?:继续|然后|接下来|第[一二三四五六七八九十\d]+步|\b(?:continue|and then|next step)\b)/iu.test(query)) return undefined;
+  if (!context || (!detail && !/(?:上次|之前|原来|以前|刚才|先前|照旧|那|这|它|remember|earlier|\b(?:that|it)\b)/iu.test(query))) return undefined;
   return `当前会话最近明确的用户主题：${context}\n当前追问：${query}`;
 }
 

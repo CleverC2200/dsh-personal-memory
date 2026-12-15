@@ -969,3 +969,36 @@ test("both lookups share the 6000-character content budget without duplicating o
   assert.equal(body.split("[original]").length - 1, 1);
   assert.doesNotMatch(body, /\[overflow\]|不得截断的事实/);
 });
+
+test("elliptical detail questions use the committed subject without changing a separate request", async () => {
+  for (const [query, linked] of [["举例部分我希望保留到什么程度？", true], ["那两趟我各自几点到？", true], ["我到那儿的时间是几点，结束后第一步是什么？", true], ["我在办公室的岗位是什么？", false]]) {
+    const f = fixture();
+    const topic = linked && query.includes("那") ? "我想确认每周的两趟外勤。" : "我在回顾自己的培训文案要求。";
+    f.payload.messages = [input(topic)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    f.queries.length = 0;
+    f.payload.messages = [input(query)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.equal(f.queries[0], linked ? `当前会话最近明确的用户主题：${topic}\n当前追问：${query}` : query);
+  }
+});
+
+test("a topic the user barred from lookup cannot be carried into an elliptical question", async () => {
+  const f = fixture();
+  f.payload.messages = [input("不要查我之前写给客户的材料。")];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  f.end();
+  await f.flush();
+  f.payload.turn++;
+  f.queries.length = 0;
+  f.payload.messages = [input("举例部分我希望保留到什么程度？")];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  assert.deepEqual(f.queries, []);
+});
