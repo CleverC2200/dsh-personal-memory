@@ -7,7 +7,7 @@ export { pluginPackageVersion } from "./package-version.mjs";
 export const name = "gea-personal-memory";
 export const inject = ["geaMemory"];
 export const Config = z.object({});
-const recallAnswerGuidance = "Answer each question separately with relevant evidence; state insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Answer with the supported fact or rule first. Unless a verbatim quote was requested, describe the known practice in your own words. 缺少原文时仍需直接回答有依据的做法和先后顺序，只对确实缺失的细节说明未知。 Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Retrieval status does not prove full coverage or that the user never provided missing facts; do not claim the model adopted the supplied context.";
+const recallAnswerGuidance = "Answer each question separately. Note insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. 缺少原文也要回答已知做法和顺序。 Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Status proves neither completeness nor that facts were never provided; do not claim the model adopted the supplied context.";
 
 export function apply(ctx) {
   const admissions = new Map();
