@@ -304,6 +304,39 @@ test("quoted personal text and a general topic switch clear the old personal the
   }
 });
 
+test("credential-bearing turns skip recall and capture and cannot seed a followup", async () => {
+  for (const value of [
+    "hsk_" + "a".repeat(32) + "_" + "b".repeat(16),
+    "ssh demo@server.invalid -p 2222 example-only",
+    "我的密码是示例",
+  ]) {
+    const f = fixture();
+    for (const text of [value, "那上次说的呢"]) {
+      f.payload.messages = [input(text)];
+      f.decision.messages = f.payload.messages;
+      const result = await f.run();
+      assert.equal(result.messages[0].content[0].text, text);
+      f.end();
+      await f.flush();
+      assert.deepEqual(f.queries, []);
+      assert.ok(!f.captures.some((row) => row.text.includes(value)));
+      f.payload.turn++;
+    }
+  }
+});
+
+test("a question about SSH without login details remains eligible", async () => {
+  const f = fixture();
+  const text = "我常用的 SSH 工具是什么？";
+  f.payload.messages = [input(text)];
+  f.decision.messages = f.payload.messages;
+  await f.run();
+  f.end();
+  await f.flush();
+  assert.deepEqual(f.queries, [text]);
+  assert.equal(f.captures[0].text, text);
+});
+
 test("sensitive input and attachment topic switches cannot become followup context", async () => {
   const f = fixture();
   const ask = async (message) => {

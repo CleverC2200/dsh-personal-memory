@@ -58,8 +58,13 @@ export function apply(ctx) {
         report(round, { recall: { status: value, injectedCount: 0 } });
         return withRecallStatus(decision, value);
       };
-      const originals = originalInputs(messages);
       const rawQuery = promptText(messages);
+      if (hasSensitiveText(rawQuery)) {
+        admissions.delete(key);
+        for (const message of userMessages) round.contexts.set(message.id, null);
+        return status("skipped");
+      }
+      const originals = originalInputs(messages);
       for (const message of userMessages) {
         const text = originals.find((input) => input.message.id === message.id)?.text;
         round.contexts.set(message.id, text && [...text].length <= 2000
@@ -279,7 +284,6 @@ function isFollowup(query) {
 }
 
 function retrievalQuery(query, context) {
-  if (hasSensitiveText(query)) return undefined;
   if (/^(?:你好|您好|早上好|晚上好|谢谢|hi|hello|thanks)[！!。.?？\s]*$/iu.test(query) ||
     /^[\d\s+\-*/×÷=().%？?]+$/u.test(query))
     return undefined;
@@ -308,7 +312,7 @@ function retrievalQuery(query, context) {
 }
 
 function hasSensitiveText(text) {
-  return /密码|验证码|密钥|口令|api[_ -]?key|access[_ -]?token|\btoken\b|authorization|cookie|password|secret|sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+/iu.test(text);
+  return /密码|验证码|密钥|口令|api[_ -]?key|access[_ -]?token|\btoken\b|authorization|cookie|password|secret|(?:sk-|hsk_)[A-Za-z0-9_-]{8,}|(?:^|[^A-Za-z0-9_])ssh(?:\.exe)?[ \t]+[^\r\n]{1,512}@[A-Za-z0-9_.:-]+|Bearer\s+\S+/iu.test(text);
 }
 
 function mergeRecall(lists) {
