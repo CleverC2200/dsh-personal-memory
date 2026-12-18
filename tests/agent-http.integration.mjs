@@ -56,7 +56,7 @@ class ChatAdapter extends LlmAdapter {
 }
 
 test(
-  "ordinary bundle config runs real Agent loop through Host, gateway, model and Hindsight HTTP",
+  "real Core rounds report protocol 2 recall and generation matching saved and injected memories",
   { timeout: 15000 },
   async (t) => {
     const temp = await mkdtemp(join(tmpdir(), "memory-agent-http-"));
@@ -78,6 +78,7 @@ test(
       python.once("exit", () => reject(Error("fixture exited")));
     });
     const epoch = new AbortController();
+    const recallRequests = [];
     const gateway = new PersonalMemoryGateway("http://127.0.0.1:" + JSON.parse(line).port, {
       allowPrivateHttp: true,
       timeoutMs: 3000,
@@ -87,7 +88,16 @@ test(
         signal: epoch.signal,
       }),
       expire() {},
-      fetch,
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
+        if (new URL(url).pathname === "/v1/memory/recall") {
+          recallRequests.push({
+            query: JSON.parse(init.body).query,
+            result: (await response.clone().json()).result,
+          });
+        }
+        return response;
+      },
     });
     const ctx = new Context();
     t.after(() => ctx.fiber.dispose());
@@ -136,8 +146,34 @@ test(
       await agent.whenIdle();
       await ctx.parallel("session/flush", agent.session);
     };
+    const activity = async (expected) => {
+      const result = await service.list({}, epoch.signal);
+      assert.equal(result.state.protocolVersion, 2);
+      assert.equal(result.activity.length, expected.length);
+      assert.deepEqual(result.activity.map(({ at, ...entry }) => {
+        assert.equal(new Date(at).toISOString(), at);
+        return entry;
+      }), expected);
+      return result;
+    };
+    const emptyDisabled = {
+      recall: { status: "empty", injectedCount: 0 },
+      generation: "disabled",
+    };
+    const emptyCreated = {
+      recall: { status: "empty", injectedCount: 0 },
+      generation: "created",
+    };
+    const matchedUnchanged = {
+      recall: { status: "matched", injectedCount: 1, candidateCount: 1 },
+      generation: "unchanged",
+    };
+    const matchedDisabled = {
+      recall: { status: "matched", injectedCount: 1, candidateCount: 1 },
+      generation: "disabled",
+    };
     await send("我喜欢简短中文回复");
-    assert.equal((await gateway.list({}, epoch.signal)).items.length, 0);
+    assert.equal((await activity([emptyDisabled])).items.length, 0);
     assert.equal(await ledger.scope(agent.id, epoch.signal), undefined);
     await gateway.settings(
       {
@@ -148,7 +184,7 @@ test(
       epoch.signal,
     );
     await send("我喜欢简短中文回复");
-    const list = await gateway.list({}, epoch.signal);
+    const list = await activity([emptyCreated, emptyDisabled]);
     assert.equal(list.items.length, 1);
     assert.deepEqual(await new MemorySessionLedger(temp).scope(agent.id, epoch.signal), scope);
     assert.deepEqual(await service.source(list.items[0].id, epoch.signal), {
@@ -163,15 +199,23 @@ test(
       );
     assert.ok(source);
     assert.equal(list.items[0].source.time, new Date(source.time).toISOString());
+    await send("我喜欢简短中文回复");
+    const unchanged = await activity([matchedUnchanged, emptyCreated, emptyDisabled]);
+    assert.equal(unchanged.items.length, 1);
+    assert.equal(unchanged.items[0].id, list.items[0].id);
+    assert.equal(unchanged.items[0].version, list.items[0].version);
     await gateway.settings(
       {
         generationEnabled: false,
-        expectedRevision: list.state.revision,
+        expectedRevision: unchanged.state.revision,
         operationId: "disable-from-bundle",
       },
       epoch.signal,
     );
     await send("请根据我的表达偏好回答");
+    assert.equal((await activity([
+      matchedDisabled, matchedUnchanged, emptyCreated, emptyDisabled,
+    ])).items.length, 1);
     assert.ok(
       agent.session
         .snapshotEvents()
@@ -181,7 +225,34 @@ test(
             event.data.source.kind === "plugin:gea-personal-memory",
         ),
     );
-    assert.equal((await gateway.list({}, epoch.signal)).items.length, 1);
-    assert.equal(adapter.requests.length, 3);
+    const beforeGeneralTask = recallRequests.length;
+    await send("解释库存周转率是什么意思？");
+    await activity([
+      { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
+      matchedDisabled, matchedUnchanged, emptyCreated, emptyDisabled,
+    ]);
+    assert.equal(recallRequests.length, beforeGeneralTask + 1);
+    assert.equal(recallRequests.at(-1).query, "解释库存周转率是什么意思？");
+    assert.equal(recallRequests.at(-1).result.skipped, true);
+    assert.deepEqual(recallRequests.at(-1).result.memories, []);
+    const generalTaskMessages = adapter.requests.at(-1).messages;
+    assert.equal(generalTaskMessages.at(-1).source.kind, "plugin:gea-personal-memory-status");
+    assert.match(generalTaskMessages.at(-1).content[0].text, /recall status: skipped/);
+    await send("你好");
+    await activity([
+      { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
+      { recall: { status: "skipped", injectedCount: 0 }, generation: "disabled" },
+      matchedDisabled, matchedUnchanged, emptyCreated, emptyDisabled,
+    ]);
+    assert.equal(recallRequests.length, beforeGeneralTask + 1);
+    assert.deepEqual(adapter.requests.map((request) => {
+      const current = request.messages.findLastIndex((message) => message.source.kind === "user");
+      return request.messages.slice(current + 1)
+        .filter((message) => message.source.kind === "plugin:gea-personal-memory").length;
+    }), [0, 0, 1, 1, 0, 0]);
+    const finalMessages = adapter.requests.at(-1).messages;
+    assert.equal(finalMessages.at(-1).source.kind, "plugin:gea-personal-memory-status");
+    assert.match(finalMessages.at(-1).content[0].text, /recall status: skipped/);
+    assert.equal(adapter.requests.length, 6);
   },
 );
