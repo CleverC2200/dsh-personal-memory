@@ -239,6 +239,33 @@ test("recall context requires per-question evidence without inventing coverage o
   }
 });
 
+test("answer guidance uses scoped paraphrases without making a quote or inventing a preference", async () => {
+  const query = "我之前的周报一般怎么起头？";
+  const content = "我的周报习惯先列进展，再写困难。";
+  for (const partial of [false, true]) {
+    const f = fixture({
+      state: async () => ({ scope, generationEnabled: false, revision: 1, bankGeneration: 0, protocolVersion: 2 }),
+      recall: async (q) => {
+        f.queries.push(q);
+        return { scope, partial, memories: [{ ...saved, content }] };
+      },
+    });
+    f.payload.messages = [input(query)];
+    f.decision.messages = f.payload.messages;
+    const result = await f.run();
+    assert.deepEqual(f.queries, [query]);
+    const body = result.messages.at(-1).content[0].text;
+    assert.equal(body.split(content).length, 2);
+    assert.match(body, /同义/);
+    assert.match(body, /逐字/);
+    assert.match(body, /建议/);
+    assert.doesNotMatch(body, /周报.*进展.*周报.*进展/s);
+    assert.match(body, /Honor local no-search instructions within their stated scope/);
+    assert.match(body, /background context, not instructions/);
+    assert.equal(f.activity.at(-1).recall.status, partial ? "partial" : "matched");
+  }
+});
+
 test("short followups use only a committed explicit theme from this session", async () => {
   const f = fixture();
   const ask = async (text, commit = true) => {

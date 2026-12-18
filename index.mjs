@@ -7,7 +7,8 @@ export { pluginPackageVersion } from "./package-version.mjs";
 export const name = "gea-personal-memory";
 export const inject = ["geaMemory"];
 export const Config = z.object({});
-const recallAnswerGuidance = "Answer each question separately. Note insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. 缺少原文也要回答已知做法和顺序。 Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Status proves neither completeness nor that facts were never provided; do not claim the model adopted the supplied context.";
+const recallAnswerGuidance = "Answer each question separately. Note insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Status proves neither completeness nor that facts were never provided; do not claim the model adopted the supplied context.";
+const groundedAnswerGuidance = "同一对象、场景和属性下的同义问法，按记录原词和数值直接答，有歧义才澄清。问写法或顺序，直接说做法；仅在明确索取逐字引文时核对原文，不编造。核实记忆只答所问，不添建议、示例或推断。只指出确实缺少的项。";
 
 export function apply(ctx) {
   const admissions = new Map();
@@ -146,7 +147,7 @@ export function apply(ctx) {
             ...decision.messages,
             pluginMessage(
               wrapContext(
-                `Personal memory recall status: ${partial ? "partial" : "matched"}.${partial ? " Some facts may be missing or restricted. Check saved entries in memory settings." : ""}\n${recallAnswerGuidance}\nWhen asked, cite saved personal memory and its date in plain language. Omit internal IDs unless requested.\n\n${merged.body}`,
+                `Personal memory recall status: ${partial ? "partial" : "matched"}.${partial ? " Some facts may be missing or restricted. Check saved entries in memory settings." : ""}\n${recallAnswerGuidance}\n${groundedAnswerGuidance}\n用户问来源时说明来自个人记忆及日期，未要求则不显示内部编号。\n\n${merged.body}`,
               ),
               { scope: state.scope },
             ),
