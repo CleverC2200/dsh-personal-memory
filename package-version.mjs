@@ -1,1 +1,1 @@
-export const pluginPackageVersion = Object.freeze({"name":"@cleverc2200/dsh-personal-memory","version":"0.1.6"});
+export const pluginPackageVersion = Object.freeze({"name":"@cleverc2200/dsh-personal-memory","version":"0.1.7"});
