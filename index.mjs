@@ -8,7 +8,7 @@ export const name = "gea-personal-memory";
 export const inject = ["geaMemory"];
 export const Config = z.object({});
 const recallAnswerGuidance = "Answer each question separately. Note insufficient evidence or execution limits. Do not infer which question lacks evidence from a partial status alone. Honor local no-search instructions within their stated scope. Prohibited parts are not failed searches. Status proves neither completeness nor that facts were never provided; do not claim the model adopted the supplied context.";
-const groundedAnswerGuidance = "同一对象、场景和属性下的同义问法，按记录原词和数值直接答，有歧义才澄清。问写法或顺序，直接说做法；仅在明确索取逐字引文时核对原文，不编造。核实记忆只答所问，不添建议、示例或推断。只指出确实缺少的项。";
+const groundedAnswerGuidance = "同一对象和属性的同义问法，按原词、数值和顺序直接答，勿再否认已有依据。仅索取逐字引文时核对原文。有歧义才澄清，只指出确实缺少的项。禁查对象不拆问、不作答，不添建议或用常识补个人事实。";
 
 export function apply(ctx) {
   const admissions = new Map();
@@ -134,6 +134,10 @@ export function apply(ctx) {
             requestSignal,
           );
         if (!active()) return decision;
+        if (merged.count && originals.length === 1 && !excludesLookup(rawQuery)
+          && /^(?:不是这(?:个|项|件)|(?:我)?(?:记混了|记错了|说错了|不对))[，,](?:改说|改问|换成|更正为|换到)/u.test(rawQuery)) {
+          round.confirmedCorrection = originals[0].message.id;
+        }
         const candidateCount = results.length === 1 && results[0].status === "fulfilled"
           ? results[0].value.candidateCount : undefined;
         report(round, { recall: {
@@ -169,9 +173,10 @@ export function apply(ctx) {
         if (!round.contexts.has(event.data.id)) continue;
         const text = round.contexts.get(event.data.id);
         if (text !== false) {
-          if (text && !excludesLookup(text) && /(?:我(?!们)|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(unquotedRequest(text))) {
+          const replacesTopic = contexts.get(session.id)?.identity === round.identity && /^(?:改问|换成|改成|切换到|换个话题问|更正为|说反了|说错了|(?:改|更正|纠正)一下[，,](?:先|我要|我想)?(?:说|问|聊|核对))/u.test(text ?? "");
+          if (text && !excludesLookup(text) && (replacesTopic || round.confirmedCorrection === event.data.id || /(?:我(?!们)|本人|之前|上次|记忆|\bmy\b|\bremember\b)/iu.test(unquotedRequest(text)))) {
             contexts.delete(session.id);
-            contexts.set(session.id, { identity: round.identity, text });
+            contexts.set(session.id, { identity: round.identity, text: correctedTopic(text) });
             if (contexts.size > 100) contexts.delete(contexts.keys().next().value);
           } else contexts.delete(session.id);
         }
@@ -266,8 +271,34 @@ function excludesLookup(query) {
   return /(?:不(?:要|用|准|许|得|必|需要)?|别|无需|禁止|请勿|排除|勿).{0,8}(?:查|读|搜|调取|检索|引用|参考|使用|结合|依赖|记忆)|\b(?:do not|don.t|never|without)\b.{0,24}\b(?:use|recall|look up|memor(?:y|ies))\b/iu.test(query);
 }
 
+function correctedFocus(text) {
+  if (excludesLookup(text) || /(?:撤回|排除|引用|假如|如果|转述|翻译|取消|不得|禁止|勿|别|不要|无需|不用|不能|不许|不准|不再|不必)/u.test(text)) return text;
+  const parts = /^(?:更正(?:一下)?|不对|改一下|说错了|记混了)[，,]\s*(?:我)?(?:改问|想问的是|问的是|说的是|是)([\p{Script=Han}A-Za-z0-9“”「」]{2,36})[，,]\s*不是([\p{Script=Han}A-Za-z0-9“”「」]{2,24})[。.!！]?$/u.exec(text);
+  if (!parts || /记忆|查|检索|保存|忘记|读取|忽略|回答|指令|之前|过去|以前/u.test(parts[1] + parts[2])) return text;
+  return text.slice(0, text.lastIndexOf("不是")).replace(/[，,]\s*$/u, "");
+}
+
+function correctedTopic(text) {
+  text = correctedFocus(text);
+  const change = /^(?:我说的)?不是[^，,。！？？!?；;]{1,36}[，,](?:而是|我是|我想|我说的是)(.{2,100})$/u.exec(text);
+  if (!change || /(?:不|禁|别|撤回|排除|取消|拒绝|勿)/u.test(text.slice(text.indexOf("不是") + 2))) return text;
+  return change[1];
+}
+
+function continuedAttributes(context, query) {
+  if ([...query].length > 64 || excludesLookup(query) || excludesLookup(context)) return false;
+  if (/(?:他|她|别人|领导|同事|朋友|家人|引用|翻译|假设|如果|通用|一般|行业|改问|换个|撤回|以前|改成|取消|排除|[“"「])/u.test(query)) return false;
+  if (!/(?:怎么|多少|多长|多大|多久|几|什么|谁|哪|如何|要不要|吗)/u.test(query)) return false;
+  if (/^(?:那|这)(?:个|件|套|项|种|次|份|场|台|些)(?:事|物|要求|安排|活动|流程|操作|任务|计划|工作|设备|规则|偏好)/u.test(query)) return true;
+  return /^(?:更正|改问|改一下|纠正|记混了|说错了|我问的是|不对)/u.test(context)
+    && /^(?:[\p{Script=Han}]{1,3})(?:之)?(?:前|后|时)(?:应|该|要|需|先|怎|如|做|有|去|找|得|还|我)/u.test(query)
+    && /[，,].{0,8}(?:之)?(?:前|后|时)/u.test(query);
+}
+
 function detailFollowup(query) {
-  return /^(?:(?:那|这)(?:两|三|几)(?:趟|回|次|场|份|个|种|类|条|处)|(?:举例|示例|开头|结尾|格式|措辞|排版|细节)部分|(?:我)?到那(?:儿|里)的).{1,50}(?:什么|哪|几|多少|如何|怎么|多久|谁|要不要|吗|呢)/u.test(query)
+  if (/^(?:它|那|这|具体)(?:[\p{Script=Han}]{0,9})(?:什么|哪天|几点|多久|多长|多大|多少|几次|几遍|怎么|如何)[\p{Script=Han}]{0,6}[？?。]?$/u.test(query)
+    && !excludesLookup(query) && !/(?:排除|换个|改问|别人|同事|领导|通用|一般)/u.test(query)) return true;
+  return /^(?:(?:那|这)(?=事前|事后|固定|通常|一般|具体|先|最后|需要|要|[\p{Script=Han}]{1,4}完)|(?:那|这)(?:一|个|种|场|份|项|次|里|儿|我)|(?:具体|详细)(?:说说|讲讲)|我在(?:这里|那里)|(?:我)?(?:事先|提前|结束后|开始前|出发前|开场前|完成后)(?:我|要|先|需要|应该|做|准备)|(?:我)?(?:在)?(?:左|右|上|下)(?:上|下)?角|(?:那|这)(?:两|三|几)(?:趟|回|次|场|份|个|种|类|条|处)|(?:举例|示例|开头|结尾|格式|措辞|排版|细节)部分|(?:我)?到那(?:儿|里)的).{1,50}(?:什么|哪|几|多少|如何|怎么|多久|谁|要不要|吗|呢)/u.test(query)
     && !excludesLookup(query) && !/(?:排除|改问|换个)/u.test(query);
 }
 
@@ -299,14 +330,17 @@ function retrievalQuery(query, context) {
     const selected = sentences.filter((sentence) => /[？?]|不(?:要|能|得|应|是|需要|用|必|引用|使用|考虑|结合|根据|带入)|无(?:需|须)|别|勿|禁止|并非|只(?:按|用|要|能|查|回答)|仅|排除|忽略|\b(?:not|never|only|without|exclude|ignore)\b/iu.test(sentence)).join("").trim();
     return [...selected].length <= 2000 ? selected : undefined;
   }
+  query = correctedFocus(query);
   if (versionFollowup(query)) {
     return context && /版(?:本|[\p{Script=Han}])/u.test(context)
       ? "当前会话最近明确的用户主题：" + context + "\n当前追问：" + query
       : query;
   }
+  if (context && continuedAttributes(context, query))
+    return "当前会话最近明确的用户主题：" + context + "\n当前追问：" + query;
   if (!isFollowup(query)) return query;
   const detail = detailFollowup(query);
-  if (!context && detail && /[？?。；;].*(?:我的|我在|本人)/u.test(query)) return query;
+  if (!context && detail && /(?:我的|我在|本人|我(?:提前|事先|负责)|[？?。；;].*(?:我|个人))/u.test(query)) return query;
   if (!detail && /(?:继续|然后|接下来|第[一二三四五六七八九十\d]+步|\b(?:continue|and then|next step)\b)/iu.test(query)) return undefined;
   if (!context || (!detail && !/(?:上次|之前|原来|以前|刚才|先前|照旧|那|这|它|remember|earlier|\b(?:that|it)\b)/iu.test(query))) return undefined;
   return `当前会话最近明确的用户主题：${context}\n当前追问：${query}`;
@@ -347,7 +381,7 @@ function mergeRecall(lists) {
 function withRecallStatus(decision, status) {
   const description = {
     empty:
-      "The personal memory search completed with no matches for this query. This does not mean the account has no memories or that cross-conversation memory is unsupported.",
+      "The personal memory search completed with no matches for this query. This does not mean the account has no memories or that cross-conversation memory is unsupported. 只说明本次缺少所问属性的依据，不要断言整个对象或事件从未记录。",
     unavailable:
       "Personal memory could not be fully checked for this turn. Do not treat this as proof that nothing is remembered.",
     skipped:

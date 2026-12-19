@@ -1080,3 +1080,137 @@ test("version follow-ups use the corrected personal subject only within the same
     assert.equal(f.queries[0], linked ? "当前会话最近明确的用户主题：" + prior + "\n当前追问：" + query : query);
   }
 });
+
+test("a short deictic question inherits only a permitted committed subject", async () => {
+  for (const [topic, followup, link] of [
+    ["开工巡检是什么时间？", "那一次我应该带什么？", false],
+    ["我的开工巡检是什么时间？", "那一次我应该带什么？", true],
+    ["改问我的供货合同。", "具体说说我负责哪些事项？", true],
+    ["别查我的供货合同。", "那一份我负责什么？", false],
+    ["我想核对生产周报。", "换个问题，昨天有什么新闻？", false],
+    ["我想核对生产周报。", "别查我的周报，我现在要看什么？", false],
+  ]) {
+    const f = fixture();
+    f.payload.messages = [input(topic)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+    f.queries.length = 0;
+    f.payload.messages = [input(followup)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.equal(f.queries.some(q => q.includes("当前会话最近明确的用户主题：" + topic)), link, JSON.stringify([topic, f.queries]));
+    f.end();
+    await f.flush();
+  }
+});
+
+test("committed corrections remove the superseded subject and do not replace a lookup prohibition", async () => {
+  for (const [correction, expected] of [
+    ["不是月度简报，我是问季度简报。", "问季度简报。"],
+    ["不要查季度简报。", undefined],
+  ]) {
+    const f = fixture();
+    for (const q of ["我的月度简报有什么要求？", correction, "那一份的开头怎么写？"]) {
+      f.queries.length = 0;
+      f.payload.messages = [input(q)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    if (expected) assert.equal(f.queries[0], "当前会话最近明确的用户主题：" + expected + "\n当前追问：那一份的开头怎么写？");
+    else assert.ok(f.queries.every(q => !q.includes("当前会话最近明确的用户主题")));
+  }
+});
+
+test("short procedural follow-ups use the committed correction and respect exclusions", async () => {
+  for (const query of ["那事前要做什么？", "那印完怎么处理？", "那固定有几份？", "那要怎么做，别查我的记录。"]) {
+    const f = fixture();
+    for (const q of ["我的周报用什么纸？", "不对，我问的是月报。", query]) {
+      f.queries.length = 0;
+      f.payload.messages = [input(q)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    assert.equal(f.queries.some(q => q.includes("月报")), !query.includes("别查"), JSON.stringify([query, f.queries]));
+    assert.ok(f.queries.every(q => !q.includes("周报")));
+  }
+});
+
+test("a committed personal topic can be redirected to a new subject before a compound question", async () => {
+  const f = fixture();
+  for (const q of ["我的社团叫什么？", "更正一下，先聊社刊的排版。", "那我负责哪部分？另外聚会在哪里？"]) {
+    f.queries.length = 0;
+    f.payload.messages = [input(q)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    f.end();
+    await f.flush();
+    f.payload.turn++;
+  }
+  assert.ok(f.queries[0].includes("社刊的排版"));
+  assert.ok(!f.queries[0].includes("我的社团"));
+});
+
+test("a matched correction supplies short attribute followups only within its session and lookup boundaries", async () => {
+  for (const [topic, followup, linked] of [
+    ["记混了，改说展板的规格。", "具体多长？", true],
+    ["不是这个，改说运货时间。", "它固定几点？", true],
+    ["不是这个，别查运货时间。", "它固定几点？", false],
+    ["记混了，改说展板的规格。", "那别查记录，具体多长？", false],
+  ]) {
+    const f = fixture();
+    for (const q of [topic, followup]) {
+      f.queries.length = 0;
+      f.payload.messages = [input(q)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    assert.equal(f.queries.some(q => q.includes(topic)), linked, JSON.stringify(f.queries));
+  }
+});
+
+test("procedural details follow a personal correction without reviving a denied or third-party subject", async () => {
+  for (const [q, linked] of [
+    ["交接前怎么准备，验收后还要做什么？", true],
+    ["这套流程里，交接后找谁签字？", true],
+    ["别查记忆，这套流程里找谁签字？", false],
+    ["同事交接前怎么准备，验收后还要做什么？", false],
+  ]) {
+    const f = fixture();
+    for (const query of ["更正一下，我问的是仓库交接。", q]) {
+      f.queries.length = 0;
+      f.payload.messages = [input(query)];
+      f.decision.messages = f.payload.messages;
+      await f.run();
+      f.end();
+      await f.flush();
+      f.payload.turn++;
+    }
+    assert.equal(f.queries.some(text => text.includes("仓库交接")), linked, JSON.stringify(f.queries));
+  }
+});
+
+test("a trailing rejected topic is omitted only for an explicit unrestricted correction", async () => {
+  for (const [text, request] of [
+    ["更正一下，我问的是设备维护，不是库存盘点。", "更正一下，我问的是设备维护"],
+    ["我问的是设备维护，不是库存盘点。", "我问的是设备维护，不是库存盘点。"],
+    ["不对，我改问库存盘点，不是不要查设备维护。", "不对，我改问库存盘点，不是不要查设备维护。"],
+  ]) {
+    const f = fixture();
+    f.payload.messages = [input(text)];
+    f.decision.messages = f.payload.messages;
+    await f.run();
+    assert.equal(f.queries[0], request);
+  }
+});
