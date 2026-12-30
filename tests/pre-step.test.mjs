@@ -1220,12 +1220,12 @@ test("a first question uses confirmed manual preferences with generation off and
   const f = fixture({
     state: async () => ({ scope, generationEnabled: false, revision: 2, bankGeneration: 0, protocolVersion: 2 }),
     bindSession: async id => bound.push(id),
-    recall: async () => ({ scope, memories: [], manual: { content: '{"品类":["水饺"]}', updatedAt: saved.updatedAt } }),
+    recall: async () => ({ scope, memories: [], manual: { content: '{"回答详略":["简洁概括"]}', updatedAt: saved.updatedAt } }),
   });
   f.payload.messages[0] = input("最近库存怎么样？");
   const result = await f.run();
   assert.deepEqual(bound, ["session-1"]);
-  assert.match(result.messages.at(-1).content[0].text, /本人设置的工作偏好[\s\S]*水饺/);
+  assert.match(result.messages.at(-1).content[0].text, /本人设置的工作偏好[\s\S]*简洁概括/);
   f.end();
   await f.flush();
   assert.deepEqual(f.captures, []);

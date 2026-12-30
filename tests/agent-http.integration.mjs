@@ -262,14 +262,26 @@ test(
       expectedRevision: initial.state.revision,
       bankGeneration: initial.state.bankGeneration,
       operationId: "manual-guide-once",
-      values: {category: ["水饺"], style: ["简洁概括"]},
+      values: {
+        category: ["水饺"],
+        province: ["浙江省区"],
+        style: ["简洁概括"],
+        workNotes: ["负责上海的汤圆"],
+        styleNotes: ["只查南京分仓"],
+      },
     }, epoch.signal);
     assert.equal(operation.status, "completed");
     assert.equal(operation.state.generationEnabled, false);
     await send("本周的订单满足率怎么样？");
     const manual = adapter.requests.at(-1).messages.at(-1);
     assert.equal(manual.source.kind, "plugin:gea-personal-memory");
-    assert.match(manual.content[0].text, /水饺/);
+    assert.match(manual.content[0].text, /简洁概括/);
+    assert.doesNotMatch(manual.content[0].text, /水饺|浙江省区|上海|南京分仓|默认偏好/);
+    await send("我设置的业务范围是什么？");
+    const profileAnswer = adapter.requests.at(-1).messages.at(-1);
+    assert.match(profileAnswer.content[0].text, /浙江省区/);
+    assert.match(profileAnswer.content[0].text, /水饺/);
+    assert.doesNotMatch(profileAnswer.content[0].text, /南京分仓/);
     await send("不要使用个人记忆，最近库存怎么样？");
     assert.doesNotMatch(adapter.requests.at(-1).messages.at(-1).content[0].text, /水饺/);
   },

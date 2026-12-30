@@ -185,7 +185,7 @@ function Review({ value, edit }) {
             </div>
           ))
         ) : (
-          <small>{index ? "暂不设置" : "未设置默认范围"}</small>
+          <small>{index ? "暂不设置" : "未填写业务范围"}</small>
         )}
       </section>
     );
@@ -378,7 +378,7 @@ function Guide({ store, state, home }) {
         <p>
           {
             [
-              "可多选。选项仅表示常看范围，实际查询以账号权限为准。",
+              "可多选。仅记录你关注的业务，不会自动设置查询条件。",
               "选择回答详略和呈现方式，查看下方示例。",
               "按你的分析习惯选择，随时可以修改。",
               "确认后保存到「记忆与进化」，以后可以随时修改。",
@@ -542,7 +542,7 @@ export function ProfileEntry({ store, identity, controller, home = false }) {
             <strong>我的个性化设置</strong>
             <p>
               {profile?.version
-                ? "已保存本人设置，优先于自动提取的偏好。"
+                ? "已保存个人偏好，不会自动修改数据筛选条件。"
                 : "设置业务范围、表达偏好和工作习惯。"}
             </p>
             {state.notice && <small role="status">{state.notice}</small>}
