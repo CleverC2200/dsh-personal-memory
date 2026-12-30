@@ -17,6 +17,7 @@ const python = spawn(
   [
     resolve("../dsh-gea-plugin/gateway/tests/ui_fixture.py"),
     join(tmp, "memory.sqlite"),
+    ...(process.env.MEMORY_UI_EMPTY === "1" ? ["--empty"] : []),
   ],
   { stdio: ["ignore", "pipe", "inherit"] },
 );
@@ -77,6 +78,8 @@ const server = createServer(async (req, res) => {
       const signal = new AbortController().signal;
       const methods = {
         state: () => gateway.state(signal),
+        profile: () => gateway.profile(signal),
+        "profile-save": () => gateway.saveProfile(input, signal),
         list: () => gateway.list(input, signal),
         get: () => gateway.get(input.id, signal),
         update: () => gateway.update(input, signal),

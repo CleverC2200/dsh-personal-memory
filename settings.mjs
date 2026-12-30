@@ -331,6 +331,10 @@ export function createMemorySettings({
     }
   }
   return {
+    profileRequest(endpoint, body) {
+      if (!["profile", "profile-save", "operations"].includes(endpoint)) throw Error("MEMORY_INVALID_REQUEST");
+      return request(endpoint, body, lifetime);
+    },
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

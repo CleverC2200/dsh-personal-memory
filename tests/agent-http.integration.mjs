@@ -254,5 +254,23 @@ test(
     assert.equal(finalMessages.at(-1).source.kind, "plugin:gea-personal-memory-status");
     assert.match(finalMessages.at(-1).content[0].text, /recall status: skipped/);
     assert.equal(adapter.requests.length, 6);
+    const initial = await gateway.profile(epoch.signal);
+    const operation = await gateway.saveProfile({
+      mode: "saved",
+      binding: initial.binding,
+      expectedVersion: initial.version,
+      expectedRevision: initial.state.revision,
+      bankGeneration: initial.state.bankGeneration,
+      operationId: "manual-guide-once",
+      values: {category: ["水饺"], style: ["简洁概括"]},
+    }, epoch.signal);
+    assert.equal(operation.status, "completed");
+    assert.equal(operation.state.generationEnabled, false);
+    await send("本周的订单满足率怎么样？");
+    const manual = adapter.requests.at(-1).messages.at(-1);
+    assert.equal(manual.source.kind, "plugin:gea-personal-memory");
+    assert.match(manual.content[0].text, /水饺/);
+    await send("不要使用个人记忆，最近库存怎么样？");
+    assert.doesNotMatch(adapter.requests.at(-1).messages.at(-1).content[0].text, /水饺/);
   },
 );

@@ -1214,3 +1214,19 @@ test("a trailing rejected topic is omitted only for an explicit unrestricted cor
     assert.equal(f.queries[0], request);
   }
 });
+
+test("a first question uses confirmed manual preferences with generation off and binds the actual session", async () => {
+  const bound = [];
+  const f = fixture({
+    state: async () => ({ scope, generationEnabled: false, revision: 2, bankGeneration: 0, protocolVersion: 2 }),
+    bindSession: async id => bound.push(id),
+    recall: async () => ({ scope, memories: [], manual: { content: '{"品类":["水饺"]}', updatedAt: saved.updatedAt } }),
+  });
+  f.payload.messages[0] = input("最近库存怎么样？");
+  const result = await f.run();
+  assert.deepEqual(bound, ["session-1"]);
+  assert.match(result.messages.at(-1).content[0].text, /本人设置的工作偏好[\s\S]*水饺/);
+  f.end();
+  await f.flush();
+  assert.deepEqual(f.captures, []);
+});
