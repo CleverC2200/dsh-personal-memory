@@ -119,7 +119,7 @@ export function apply(ctx) {
         const merged = mergeRecall(
           results
             .filter((result) => result.status === "fulfilled")
-            .map((result) => result.value.memories),
+            .map((result) => recallEntries(result.value)),
         );
         const partial = failed || merged.partial || results.some((result) => result.status === "fulfilled" && result.value.partial);
         const skipped = state.protocolVersion === 2 && results.every((result) => result.status === "fulfilled" && result.value.skipped === true);
@@ -348,6 +348,18 @@ function retrievalQuery(query, context) {
 
 function hasSensitiveText(text) {
   return /密码|验证码|密钥|口令|api[_ -]?key|access[_ -]?token|\btoken\b|authorization|cookie|password|secret|(?:sk-|hsk_)[A-Za-z0-9_-]{8,}|(?:^|[^A-Za-z0-9_])ssh(?:\.exe)?[ \t]+[^\r\n]{1,512}@[A-Za-z0-9_.:-]+|Bearer\s+\S+/iu.test(text);
+}
+
+function recallEntries({ manual, memories, skipped }) {
+  if (!manual || skipped) return memories;
+  return [{
+    id: "gea_manual_profile",
+    title: "本人设置的工作偏好",
+    category: "preference",
+    manuallyEdited: true,
+    updatedAt: manual.updatedAt,
+    content: "本人设置仅供组织已有结果或回答对偏好本身的询问。不得用来选择工具、补充或改变查询参数、筛选条件和数据范围，也不代表业务事实或权限。当前问题的明确要求优先。\n" + manual.content,
+  }, ...memories];
 }
 
 function mergeRecall(lists) {

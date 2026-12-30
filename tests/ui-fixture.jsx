@@ -23,10 +23,10 @@ slots.installScope("session", {
   bindingSource: () => emptySource,
 });
 const shell = createSettingsShellStore().create();
-let snapshot = { scope: "synthetic-alice", state: "confirmed" };
+let snapshot = { scope: "synthetic-alice", state: "confirmed", status: {authenticated:true} };
 const identityListeners = new Set();
 window.addEventListener("memory-fixture-identity", (event) => {
-  snapshot = { scope: event.detail, state: "confirmed" };
+  snapshot = { scope: event.detail, state: "confirmed", status: {authenticated:true} };
   for (const listener of identityListeners) listener();
 });
 ctx.provide("uiWorkspace", {
@@ -83,6 +83,7 @@ function Fixture({ renderSlot }) {
       <p id="fixture-navigation" style={{ padding: 24 }}>
         个人记忆公开设置入口 · 合成 HTTP 验收
       </p>
+      {location.hash==="#home" && renderSlot("gea.home.personalization", {})}
       <SettingsRoot {...props} />
     </>
   );
@@ -90,7 +91,7 @@ function Fixture({ renderSlot }) {
 slots.register(
   {
     name: "root",
-    children: Object.fromEntries(
+    children: {"gea.home.personalization": {kind:"list",scope:"root"}, ...Object.fromEntries(
       [
         "section",
         "header",
@@ -108,7 +109,7 @@ slots.register(
           scope: "root",
         },
       ]),
-    ),
+    )},
   },
   Fixture,
 );
@@ -134,7 +135,7 @@ slots.register(
   () => <p>插件管理</p>,
 );
 apply(ctx);
-shell.actions.openSection(sectionId);
+if(location.hash!=="#home")shell.actions.openSection(sectionId);
 createRoot(document.getElementById("root")).render(
   slots.renderSlot("root", {}),
 );

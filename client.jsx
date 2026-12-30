@@ -6,6 +6,8 @@ import {
   Modal,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { createMemorySettings } from "./settings.mjs";
+import { ProfileEntry } from "./guide.jsx";
+import { createPersonalProfile } from "./profile.mjs";
 import styles from "./memory.css";
 export { pluginPackageVersion } from "./package-version.mjs";
 
@@ -105,12 +107,14 @@ function MemoryIcon() {
     </svg>
   );
 }
-export function MemorySection({ controller, actions, close }) {
+export function MemorySection({ controller, actions, close, store, identity }) {
   const view = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot,
   );
+  const profileState = useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
+  const hasProfile=!!profileState.profile?.version;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   useEffect(() => {
@@ -138,6 +142,7 @@ export function MemorySection({ controller, actions, close }) {
         <h1>记忆与进化</h1>
         <p>让 GEA 记住你的偏好与工作习惯，协作越多，越懂你。</p>
       </header>
+      {store && <ProfileEntry store={store} controller={controller} identity={identity}/> }
       <div className="gea-memory-generation">
         <div className="gea-memory-generation-title">
           <MemoryIcon />
@@ -185,7 +190,7 @@ export function MemorySection({ controller, actions, close }) {
       )}
       <div className="gea-memory-list-heading">
         <h2>
-          我的记忆 <span>{view.state ? `${view.state.count} 条` : ""}</span>
+          {hasProfile?"对话记忆":"我的记忆"} <span>{view.state ? `${view.state.count} 条` : ""}</span>
         </h2>
         {actions?.clear && (
           <Button
@@ -207,7 +212,7 @@ export function MemorySection({ controller, actions, close }) {
         )}
       </div>
       <p className="gea-memory-summary">
-        当前账号的个人记忆 · 最近更新 {timeLabel(view.state?.updatedAt)}
+        {hasProfile?"来自对话的记忆":"当前账号的个人记忆"} · 最近更新 {timeLabel(view.state?.updatedAt)}
       </p>
       {view.error && (
         <div className="gea-memory-error" role="alert">
@@ -253,7 +258,7 @@ export function MemorySection({ controller, actions, close }) {
           <p className="gea-memory-empty">暂时无法读取记忆，请重新加载。</p>
         ) : items.length === 0 ? (
           <div className="gea-memory-empty">
-            <h3>{view.items.length ? "没有找到相关记忆" : "还没有记忆"}</h3>
+            <h3>{view.items.length ? "没有找到相关记忆" : hasProfile?"还没有对话记忆":"还没有记忆"}</h3>
             <p>
               {view.items.length
                 ? "试试其他关键词或分类。"
@@ -343,7 +348,7 @@ export function MemorySection({ controller, actions, close }) {
             ? "删除这条记忆及相关可用派生内容，不会删除原聊天记录。"
             : view.removal?.kind === "settings"
               ? "旧自动任务的清理结果尚未确认，已有记忆仍可用于回答。"
-              : "清空当前账号所有分类的记忆，不受搜索和分类筛选影响。生成开关和聊天记录会保留。"
+              : "清空当前账号的手动设置和所有对话记忆，不受搜索和分类筛选影响。生成开关和聊天记录会保留。"
         }
         footer={
           <>
@@ -512,6 +517,7 @@ export function MemorySection({ controller, actions, close }) {
 }
 export function apply(ctx) {
   const controller = createMemorySettings();
+  const store = createPersonalProfile({request: controller.profileRequest, refresh: controller.load});
   const actions = {
     edit: (item) => controller.edit(item),
     delete: (item) => controller.remove(item),
@@ -534,14 +540,23 @@ export function apply(ctx) {
       if (next !== identity) {
         identity = next;
         controller.reset();
+        store.reset();
         void controller.load();
       }
     });
     return () => {
       unwatch();
       controller.dispose();
+      store.reset();
     };
   });
+  ctx.slots.inject("gea.home.personalization", () =>
+    ctx.slots.register({
+      name: "gea.home.personalization",
+      id: sectionId,
+      inject: () => ({ controller, store, home:true, identity:ctx.geaIdentity }),
+    }, ProfileEntry),
+  );
   ctx.slots.inject("settings.section", () =>
     ctx.slots.register(
       {
@@ -549,7 +564,7 @@ export function apply(ctx) {
         id: sectionId,
         order: Number.MAX_VALUE,
         label: () => "记忆与进化",
-        inject: () => ({ controller, actions }),
+        inject: () => ({ controller, actions, store, identity:ctx.geaIdentity }),
       },
       MemorySection,
     ),
