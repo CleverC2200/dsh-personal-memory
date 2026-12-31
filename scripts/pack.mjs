@@ -10,7 +10,8 @@ if (!values.destination || !isAbsolute(values.destination)) throw Error("PACKAGE
 const manifest = JSON.parse(await readFile("package.json", "utf8"));
 if (manifest.name !== pluginPackageVersion.name || manifest.version !== pluginPackageVersion.version)
   throw Error("PACKAGE_VERSION_STALE");
-const [packed] = JSON.parse(execFileSync("npm", ["pack", "--ignore-scripts", "--dry-run", "--json"], { encoding: "utf8" }));
+const npm = process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath]] : ["npm", []];
+const [packed] = JSON.parse(execFileSync(npm[0], [...npm[1], "pack", "--ignore-scripts", "--dry-run", "--json"], { encoding: "utf8" }));
 const stage = await mkdtemp(join(tmpdir(), "personal-memory-package-"));
 try {
   for (const { path } of packed.files) {
@@ -22,7 +23,7 @@ try {
     delete manifest[field];
   await writeFile(join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   await mkdir(values.destination);
-  const output = execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", values.destination], { cwd: stage, encoding: "utf8" });
+  const output = execFileSync(npm[0], [...npm[1], "pack", "--ignore-scripts", "--json", "--pack-destination", values.destination], { cwd: stage, encoding: "utf8" });
   process.stdout.write(output);
 } finally {
   await rm(stage, { recursive: true, force: true });

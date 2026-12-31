@@ -22,12 +22,13 @@ function fixture(overrides = {}, config = { enabled: true }) {
   const captures = [];
   const queries = [];
   const activity = [];
-  const session = { id: "session-1", header: { origin: "user" } };
+  const session = { readEvents: async () => [], id: "session-1", header: { origin: "user" } };
   const service = {
     authenticated: () => true,
     identitySignal: () => identity.signal,
     watch: () => () => {},
     reportActivity: (identity, event) => activity.push({ identity, ...event }),
+    admitRecall() {},
     bindSession: async () => {},
     assertSession: async () => {},
     state: async () => ({
@@ -48,6 +49,7 @@ function fixture(overrides = {}, config = { enabled: true }) {
   };
   apply(
     {
+      effect: (start) => start(),
       geaMemory: service,
       on(event, handler) {
         hooks.set(event, handler);

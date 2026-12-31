@@ -1,6 +1,6 @@
 {
   "name": "@cleverc2200/dsh-personal-memory",
-  "version": "0.1.8",
+  "version": "0.1.8-r17.1",
   "private": true,
   "type": "module",
   "description": "通过 GEA Host 管理和召回当前账号个人记忆的独立 DSH 插件。",
@@ -35,11 +35,11 @@
     "check:comments": "node scripts/check-source-comments.mjs"
   },
   "peerDependencies": {
-    "@cleverc2200/gea-dsh-prototype": ">=0.0.203 <0.1.0",
-    "@deepseek-ai/cordis": "4.0.4",
-    "@deepseek-ai/dsh-agent": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2",
-    "@deepseek-ai/schemastery": "3.18.4"
+    "@cleverc2200/gea-dsh-prototype": ">=0.0.543-r17.1 <0.0.543-r18",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0"
   },
   "dsh": {
     "bundle": {
@@ -58,7 +58,8 @@
     }
   },
   "engines": {
-    "node": ">=22.15.0"
+    "node": ">=22.15.0",
+    "dsh": "0.4.0-rc.1"
   },
   "license": "UNLICENSED",
   "repository": {
