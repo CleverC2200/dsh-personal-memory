@@ -11,6 +11,8 @@ const recallAnswerGuidance = "Answer each question separately. Note insufficient
 const groundedAnswerGuidance = "同一对象和属性的同义问法，按原词、数值和顺序直接答，勿再否认已有依据。仅索取逐字引文时核对原文。有歧义才澄清，只指出确实缺少的项。禁查对象不拆问、不作答，不添建议或用常识补个人事实。";
 
 export function apply(ctx) {
+  const lifetime = new AbortController();
+  ctx.effect(() => () => lifetime.abort());
   const admissions = new Map();
   const rounds = new Map();
   const contexts = new Map();
@@ -37,7 +39,7 @@ export function apply(ctx) {
     "agent/pre-step",
     async ({ agent, messages, turn, signal }, next) => {
       const identity = ctx.geaMemory.identitySignal();
-      const requestSignal = AbortSignal.any([signal, identity]);
+      const requestSignal = AbortSignal.any([signal, identity, lifetime.signal]);
       await untilAborted(
         () => ctx.geaMemory.assertSession(agent.session.id, requestSignal),
         requestSignal,
@@ -55,9 +57,10 @@ export function apply(ctx) {
       const key = agent.session.id + ":" + turn;
       const round = rounds.get(key) ?? { id: randomUUID(), identity, sessionId: agent.session.id, generation: new Map(), contexts: new Map() };
       rounds.set(key, round);
+      let generationAdmitted = false;
       const status = (value) => {
         report(round, { recall: { status: value, injectedCount: 0 } });
-        return withRecallStatus(decision, value);
+        return withRecallStatus(decision, value, generationAdmitted);
       };
       const rawQuery = promptText(messages);
       if (hasSensitiveText(rawQuery)) {
@@ -79,14 +82,21 @@ export function apply(ctx) {
         const state = await untilAborted(() => ctx.geaMemory.state(requestSignal), requestSignal);
         if (!active()) return decision;
         round.initialGeneration = state.generationEnabled ? "skipped" : "disabled";
-        if (state.generationEnabled && typeof sessionId === "string") {
+        const committed = new Set();
+        if (state.generationEnabled && originals.length) {
+          for (const event of await untilAborted(() => agent.session.readEvents(), requestSignal))
+            if (event.type === "user/message") committed.add(event.data.id);
+        }
+        const fresh = originals.filter(({ message }) => !committed.has(message.id));
+        if (state.generationEnabled && fresh.length && typeof sessionId === "string") {
           await untilAborted(
             () => ctx.geaMemory.bindSession(sessionId, requestSignal),
             requestSignal,
           );
           if (!active()) return decision;
+          generationAdmitted = true;
           const accepted = admissions.get(key) ?? new Map();
-          for (const { message, text } of originals) {
+          for (const { message, text } of fresh) {
             if (!accepted.has(message.id))
               accepted.set(message.id, {
                 identity,
@@ -128,7 +138,7 @@ export function apply(ctx) {
         if (!active()) return decision;
         if (current.revision !== state.revision || current.bankGeneration !== state.bankGeneration)
           return status("unavailable");
-        if (!state.generationEnabled)
+        if (!generationAdmitted)
           await untilAborted(
             () => ctx.geaMemory.bindSession(sessionId, requestSignal),
             requestSignal,
@@ -145,18 +155,14 @@ export function apply(ctx) {
           injectedCount: merged.count,
           ...(Number.isInteger(candidateCount) && candidateCount >= merged.count ? { candidateCount } : {}),
         } });
-        return {
-          ...decision,
-          messages: [
-            ...decision.messages,
-            pluginMessage(
-              wrapContext(
-                `Personal memory recall status: ${partial ? "partial" : "matched"}.${partial ? " Some facts may be missing or restricted. Check saved entries in memory settings." : ""}\n${recallAnswerGuidance}\n${groundedAnswerGuidance}\n用户问来源时说明来自个人记忆及日期，未要求则不显示内部编号。\n\n${merged.body}`,
-              ),
-              { scope: state.scope },
-            ),
-          ],
-        };
+        const recall = pluginMessage(
+          wrapContext(
+            `Personal memory recall status: ${partial ? "partial" : "matched"}.${partial ? " Some facts may be missing or restricted. Check saved entries in memory settings." : ""}\n${recallAnswerGuidance}\n${groundedAnswerGuidance}\n用户问来源时说明来自个人记忆及日期，未要求则不显示内部编号。\n\n${merged.body}`,
+          ),
+          { scope: state.scope },
+        );
+        ctx.geaMemory.admitRecall(sessionId, recall, state, requestSignal);
+        return { ...decision, messages: [...decision.messages, recall] };
       } catch (error) {
         if (!active()) return decision;
         if (isIdentityError(error)) throw error;
@@ -390,7 +396,7 @@ function mergeRecall(lists) {
   return { body: entries.join("\n\n"), count: entries.length, partial };
 }
 
-function withRecallStatus(decision, status) {
+function withRecallStatus(decision, status, generationAdmitted) {
   const description = {
     empty:
       "The personal memory search completed with no matches for this query. This does not mean the account has no memories or that cross-conversation memory is unsupported. 只说明本次缺少所问属性的依据，不要断言整个对象或事件从未记录。",
@@ -407,7 +413,7 @@ function withRecallStatus(decision, status) {
       ...decision.messages,
       pluginMessage(
         `<gea-memory-recall-status>\nPersonal memory recall status: ${status}. ${description}\n${recallAnswerGuidance}\nThis is the current turn's retrieval status, not a stored personal fact.\n</gea-memory-recall-status>`,
-        { kind: "plugin:gea-personal-memory-status" },
+        { kind: "plugin:gea-personal-memory-status", generationAdmitted },
       ),
     ],
   };
